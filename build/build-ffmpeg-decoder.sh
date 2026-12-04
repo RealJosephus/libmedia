@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 decode=$1
 simd=$2
@@ -11,10 +12,10 @@ NOW_PATH=$(cd $(dirname $0); pwd)
 
 PROJECT_ROOT_PATH=$(cd $NOW_PATH/../; pwd)
 
-FFMPEG_PATH=$(cd $PROJECT_ROOT_PATH/../FFmpeg; pwd)
-EMSDK_PATH=$(cd $PROJECT_ROOT_PATH/../emsdk; pwd)
+FFMPEG_PATH=${FFMPEG_SRC:-"$PROJECT_ROOT_PATH/../FFmpeg"}
+EMSDK_PATH=${EMSDK:-"$PROJECT_ROOT_PATH/../emsdk"}
 
-source $EMSDK_PATH/emsdk_env.sh
+source "$EMSDK_PATH/emsdk_env.sh"
 
 DIRNAME=$PROJECT_ROOT_PATH/lib/decode/$decode
 
@@ -30,17 +31,9 @@ else
   fi
 fi
 
-if [ ! -d $PROJECT_ROOT_PATH/lib/decode ]; then
-  mkdir $PROJECT_ROOT_PATH/lib/decode
-fi
-
-rm -rf $DIRNAME
-rm -rf $PROJECT_ROOT_PATH/ffmpeg-cache
-
-mkdir $DIRNAME
-mkdir $PROJECT_ROOT_PATH/ffmpeg-cache
-
-cd $FFMPEG_PATH
+build_dir=$(mktemp -d)
+trap 'rm -rf -- "$build_dir"' EXIT
+cd "$build_dir"
 
 CFLAG=""
 EXTRA_CFLAGS="-I$PROJECT_ROOT_PATH/packages/cheap/include -O3"
@@ -49,6 +42,8 @@ EXTRA_LDFLAGS=""
 COMPONENTS=""
 
 if [[ $wasm64 == "1" ]]; then
+  EXTRA_CFLAGS="$EXTRA_CFLAGS -sMEMORY64=1"
+  EXTRA_LDFLAGS="$EXTRA_LDFLAGS -sMEMORY64=1"
   COMPONENTS="$COMPONENTS --enable-websimd128 --disable-wasmatomic"
   EXTRA_CFLAGS="$EXTRA_CFLAGS -msimd128 -fvectorize -fslp-vectorize -pthread -mbulk-memory"
 else
@@ -74,6 +69,9 @@ if [[ $decode == "opus" ]]; then
 fi
 
 realDecoder=$decode
+if [[ $decode == "truehd" ]]; then
+  EXTRACOMPONENTS="$EXTRACOMPONENTS --enable-decoder=mlp"
+fi
 if [[ $decode == "speex" ]]; then
   realDecoder="libspeex"
   EXTRACOMPONENTS="$EXTRACOMPONENTS --enable-libspeex"
@@ -270,10 +268,8 @@ if [[ $decode == "adpcm" ]]; then
     "
 fi
 
-emmake make clean
-
-emconfigure ./configure \
-  --prefix=$PROJECT_ROOT_PATH/ffmpeg-cache \
+emconfigure "$FFMPEG_PATH/configure" \
+  --prefix="$build_dir/install" \
   --cc="emcc" \
   --cxx="em++" \
   --ar="emar" \
@@ -316,12 +312,12 @@ emconfigure ./configure \
   $EXTRACOMPONENTS \
   $CFLAG
 
-emmake make
-
-emmake make install
-
-emmake make clean
-
-mv $PROJECT_ROOT_PATH/ffmpeg-cache/lib/libavcodec.a $DIRNAME
+grep -qx "#define CONFIG_${realDecoder^^}_DECODER 1" config_components.h
+if [[ $decode == "truehd" ]]; then
+  grep -qx '#define CONFIG_MLP_DECODER 1' config_components.h
+fi
+emmake make -j"${BUILD_JOBS:-2}" libavcodec/libavcodec.a
+mkdir -p "$DIRNAME"
+cp libavcodec/libavcodec.a "$DIRNAME/libavcodec.a"
 
 echo "===== build ffmpeg decoder $decode finished  ====="

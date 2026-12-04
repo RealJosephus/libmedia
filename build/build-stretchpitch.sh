@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 ENABLE_SIMD=$1
 ENABLE_ATOMIC=$2
@@ -12,12 +13,12 @@ PROJECT_ROOT_PATH=$(cd $NOW_PATH/../; pwd)
 
 PROJECT_SRC_PATH=$PROJECT_ROOT_PATH/packages
 
-PROJECT_OUTPUT_PATH=$PROJECT_ROOT_PATH/dist/stretchpitch
+PROJECT_OUTPUT_PATH=${LIBMEDIA_DIST:-"$PROJECT_ROOT_PATH/dist"}/stretchpitch
 
 CLIB_PATH=$PROJECT_SRC_PATH/audiostretchpitch/src/clib
-EMSDK_PATH=$PROJECT_ROOT_PATH/../emsdk
+EMSDK_PATH=${EMSDK:-"$PROJECT_ROOT_PATH/../emsdk"}
 
-source $EMSDK_PATH/emsdk_env.sh
+source "$EMSDK_PATH/emsdk_env.sh"
 
 if ! [ -n "$1" ]; then
   ENABLE_SIMD=`sed '/^enable_simd=/!d;s/.*=//' $NOW_PATH/config`
@@ -28,15 +29,16 @@ fi
 ENABLE_DEBUG=`sed '/^enable_debug=/!d;s/.*=//' $NOW_PATH/config` 
 
 FILE_NAME=stretchpitch
+CFLAG="-O3"
 
 
 if [ $ENABLE_WASM64 == "1" ]; then
   FILE_NAME=stretchpitch-64
-  EXTRA_CFLAGS="$EXTRA_CFLAGS -pthread -mbulk-memory -msimd128 -fvectorize -fslp-vectorize"
+  CFLAG="$CFLAG -pthread -mbulk-memory -msimd128 -fvectorize -fslp-vectorize"
 else
   if [ $ENABLE_SIMD == "1" ]; then
     FILE_NAME=stretchpitch-simd
-    EXTRA_CFLAGS="$EXTRA_CFLAGS -pthread -mbulk-memory -msimd128 -fvectorize -fslp-vectorize"
+    CFLAG="$CFLAG -pthread -mbulk-memory -msimd128 -fvectorize -fslp-vectorize"
   else
     if [ $ENABLE_ATOMIC == "1" ]; then
       FILE_NAME=stretchpitch-atomic
@@ -49,14 +51,13 @@ fi
 
 
 if [ ! -d $PROJECT_OUTPUT_PATH ]; then
-  mkdir $PROJECT_OUTPUT_PATH
+  mkdir -p "$PROJECT_OUTPUT_PATH"
 fi
 
-rm $PROJECT_OUTPUT_PATH/$FILE_NAME.js
-rm $PROJECT_OUTPUT_PATH/$FILE_NAME.wasm
-rm $PROJECT_OUTPUT_PATH/$FILE_NAME.debug.wasm
+rm -f $PROJECT_OUTPUT_PATH/$FILE_NAME.js
+rm -f $PROJECT_OUTPUT_PATH/$FILE_NAME.wasm
+rm -f $PROJECT_OUTPUT_PATH/$FILE_NAME.debug.wasm
 
-CFLAG="-O3"
 EMCCFLAG=""
 DIR_SUBFIX=""
 
@@ -100,6 +101,6 @@ if [ $ENABLE_SIMD != "1" ] && [ $ENABLE_ATOMIC != "1" ] && [ $ENABLE_WASM64 != "
   $EMSDK_PATH/upstream/bin/wasm-opt $PROJECT_OUTPUT_PATH/$FILE_NAME.wasm -o $PROJECT_OUTPUT_PATH/$FILE_NAME.wasm --signext-lowering
 fi
 
-npx tsx $PROJECT_SRC_PATH/cheap/build/wasm-opt.cjs -i $PROJECT_OUTPUT_PATH/$FILE_NAME.wasm --bss -o $PROJECT_OUTPUT_PATH/$FILE_NAME.wasm
+node "$PROJECT_SRC_PATH/cheap/build/wasm-opt.cjs" -i $PROJECT_OUTPUT_PATH/$FILE_NAME.wasm --bss -o $PROJECT_OUTPUT_PATH/$FILE_NAME.wasm
 
 echo "===== build audiostretchpitch finished  ====="

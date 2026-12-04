@@ -427,6 +427,11 @@ export interface AVPlayerPlayOptions {
 }
 
 export const AVPlayerSupportedCodecs = [
+  AVCodecID.AV_CODEC_ID_DVVIDEO,
+  AVCodecID.AV_CODEC_ID_DVAUDIO,
+  AVCodecID.AV_CODEC_ID_TRUEHD,
+  AVCodecID.AV_CODEC_ID_MLP,
+  AVCodecID.AV_CODEC_ID_ALAC,
   AVCodecID.AV_CODEC_ID_H264,
   AVCodecID.AV_CODEC_ID_HEVC,
   AVCodecID.AV_CODEC_ID_MPEG4,

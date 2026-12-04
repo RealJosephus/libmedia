@@ -1,176 +1,49 @@
 #!/bin/bash
+set -eo pipefail
 
-./build/build-decoder.sh h264 0 0 0
-./build/build-decoder.sh hevc 0 0 0
-./build/build-decoder.sh vvc 0 0 0
-./build/build-decoder.sh av1 0 0 0
-./build/build-decoder.sh mpeg4 0 0 0
-./build/build-decoder.sh vp8 0 0 0
-./build/build-decoder.sh vp9 0 0 0
-./build/build-decoder.sh theora 0 0 0
-./build/build-decoder.sh mpeg2video 0 0 0
-./build/build-decoder.sh aac 0 0 0
-./build/build-decoder.sh ac3 0 0 0
-./build/build-decoder.sh dca 0 0 0
-./build/build-decoder.sh eac3 0 0 0
-./build/build-decoder.sh mp3 0 0 0
-./build/build-decoder.sh opus 0 0 0
-./build/build-decoder.sh speex 0 0 0
-./build/build-decoder.sh flac 0 0 0
-./build/build-decoder.sh vorbis 0 0 0
-./build/build-decoder.sh pcm 0 0 0
+cd "$(dirname "$0")/.."
+decoders=(h264 hevc vvc av1 mpeg4 vp8 vp9 theora mpeg2video aac ac3 dca eac3 mp3 opus speex flac vorbis pcm
+  adpcm bmp dvaudio dvvideo gif h261 h263 mjpeg msmpeg4 png ra rv tiff webp wma wmv mpeg1video truehd alac)
+encoders=(x264 openh264 mpeg4 vp8 vp9 theora aac ac3 dca eac3 flac opus pcm speex vorbis mp3lame)
 
-./build/build-decoder.sh h264 0 1 0
-./build/build-decoder.sh hevc 0 1 0
-./build/build-decoder.sh vvc 0 1 0
-./build/build-decoder.sh av1 0 1 0
-./build/build-decoder.sh mpeg4 0 1 0
-./build/build-decoder.sh vp8 0 1 0
-./build/build-decoder.sh vp9 0 1 0
-./build/build-decoder.sh theora 0 1 0
-./build/build-decoder.sh mpeg2video 0 1 0
-./build/build-decoder.sh aac 0 1 0
-./build/build-decoder.sh ac3 0 1 0
-./build/build-decoder.sh dca 0 1 0
-./build/build-decoder.sh eac3 0 1 0
-./build/build-decoder.sh mp3 0 1 0
-./build/build-decoder.sh opus 0 1 0
-./build/build-decoder.sh speex 0 1 0
-./build/build-decoder.sh flac 0 1 0
-./build/build-decoder.sh vorbis 0 1 0
-./build/build-decoder.sh pcm 0 1 0
+run() {
+  if [[ ${PRINT_PLAN:-0} == 1 ]]; then
+    echo "$@"
+  else
+    "$@"
+  fi
+}
 
-./build/build-decoder.sh h264 1 1 0
-./build/build-decoder.sh hevc 1 1 0
-./build/build-decoder.sh vvc 1 1 0
-./build/build-decoder.sh av1 1 1 0
-./build/build-decoder.sh mpeg4 1 1 0
-./build/build-decoder.sh vp8 1 1 0
-./build/build-decoder.sh vp9 1 1 0
-./build/build-decoder.sh theora 1 1 0
-./build/build-decoder.sh mpeg2video 1 1 0
-./build/build-decoder.sh aac 1 1 0
-./build/build-decoder.sh ac3 1 1 0
-./build/build-decoder.sh dca 1 1 0
-./build/build-decoder.sh eac3 1 1 0
-./build/build-decoder.sh mp3 1 1 0
-./build/build-decoder.sh opus 1 1 0
-./build/build-decoder.sh speex 1 1 0
-./build/build-decoder.sh flac 1 1 0
-./build/build-decoder.sh vorbis 1 1 0
-./build/build-decoder.sh pcm 1 1 0
+build_variant() {
+  local variant=$1 simd=0 atomic=0 wasm64=0 codec utility
+  case "$variant" in
+    baseline) ;;
+    atomic) atomic=1 ;;
+    simd) atomic=1; simd=1 ;;
+    64) atomic=1; simd=1; wasm64=1 ;;
+    *) echo "Unknown WASM variant: $variant" >&2; return 2 ;;
+  esac
 
-./build/build-decoder.sh h264 1 1 1
-./build/build-decoder.sh hevc 1 1 1
-./build/build-decoder.sh vvc 1 1 1
-./build/build-decoder.sh av1 1 1 1
-./build/build-decoder.sh mpeg4 1 1 1
-./build/build-decoder.sh vp8 1 1 1
-./build/build-decoder.sh vp9 1 1 1
-./build/build-decoder.sh theora 1 1 1
-./build/build-decoder.sh mpeg2video 1 1 1
-./build/build-decoder.sh aac 1 1 1
-./build/build-decoder.sh ac3 1 1 1
-./build/build-decoder.sh dca 1 1 1
-./build/build-decoder.sh eac3 1 1 1
-./build/build-decoder.sh mp3 1 1 1
-./build/build-decoder.sh opus 1 1 1
-./build/build-decoder.sh speex 1 1 1
-./build/build-decoder.sh flac 1 1 1
-./build/build-decoder.sh vorbis 1 1 1
-./build/build-decoder.sh pcm 1 1 1
+  for codec in mpeg1video truehd alac; do
+    run ./build/build-ffmpeg-decoder.sh "$codec" "$simd" "$atomic" "$wasm64"
+  done
+  for codec in "${decoders[@]}"; do
+    run ./build/build-decoder.sh "$codec" "$simd" "$atomic" "$wasm64"
+  done
+  local enabled_encoders=("${encoders[@]}")
+  if [[ $atomic == 1 ]]; then
+    enabled_encoders+=(x265 kvazaar av1)
+  fi
+  for codec in "${enabled_encoders[@]}"; do
+    run ./build/build-encoder.sh "$codec" "$simd" "$atomic" "$wasm64"
+  done
+  for utility in resample scale stretchpitch; do
+    run "./build/build-$utility.sh" "$simd" "$atomic" "$wasm64"
+  done
+}
 
-
-./build/build-encoder.sh x264 0 0 0
-./build/build-encoder.sh openh264 0 0 0
-./build/build-encoder.sh mpeg4 0 0 0
-./build/build-encoder.sh vp8 0 0 0
-./build/build-encoder.sh vp9 0 0 0
-./build/build-encoder.sh theora 0 0 0
-./build/build-encoder.sh aac 0 0 0
-./build/build-encoder.sh ac3 0 0 0
-./build/build-encoder.sh dca 0 0 0
-./build/build-encoder.sh eac3 0 0 0
-./build/build-encoder.sh flac 0 0 0
-./build/build-encoder.sh opus 0 0 0
-./build/build-encoder.sh pcm 0 0 0
-./build/build-encoder.sh speex 0 0 0
-./build/build-encoder.sh vorbis 0 0 0
-./build/build-encoder.sh mp3lame 0 0 0
-
-./build/build-encoder.sh x264 0 1 0
-./build/build-encoder.sh x265 0 1 0
-./build/build-encoder.sh openh264 0 1 0
-./build/build-encoder.sh kvazaar  0 1 0
-./build/build-encoder.sh mpeg4 0 1 0
-./build/build-encoder.sh av1 0 1 0
-./build/build-encoder.sh vp8 0 1 0
-./build/build-encoder.sh vp9 0 1 0
-./build/build-encoder.sh theora 0 1 0
-./build/build-encoder.sh aac 0 1 0
-./build/build-encoder.sh ac3 0 1 0
-./build/build-encoder.sh dca 0 1 0
-./build/build-encoder.sh eac3 0 1 0
-./build/build-encoder.sh flac 0 1 0
-./build/build-encoder.sh opus 0 1 0
-./build/build-encoder.sh pcm 0 1 0
-./build/build-encoder.sh speex 0 1 0
-./build/build-encoder.sh vorbis 0 1 0
-./build/build-encoder.sh mp3lame 0 1 0
-
-./build/build-encoder.sh x264 1 1 0
-./build/build-encoder.sh x265 1 1 0
-./build/build-encoder.sh openh264 1 1 0
-./build/build-encoder.sh kvazaar  1 1 0
-./build/build-encoder.sh mpeg4 1 1 0
-./build/build-encoder.sh av1 1 1 0
-./build/build-encoder.sh vp8 1 1 0
-./build/build-encoder.sh vp9 1 1 0
-./build/build-encoder.sh theora 1 1 0
-./build/build-encoder.sh aac 1 1 0
-./build/build-encoder.sh ac3 1 1 0
-./build/build-encoder.sh dca 1 1 0
-./build/build-encoder.sh eac3 1 1 0
-./build/build-encoder.sh flac 1 1 0
-./build/build-encoder.sh opus 1 1 0
-./build/build-encoder.sh pcm 1 1 0
-./build/build-encoder.sh speex 1 1 0
-./build/build-encoder.sh vorbis 1 1 0
-./build/build-encoder.sh mp3lame 1 1 0
-
-./build/build-encoder.sh x264 1 1 1
-./build/build-encoder.sh x265 1 1 1
-./build/build-encoder.sh openh264 1 1 1
-./build/build-encoder.sh kvazaar  1 1 1
-./build/build-encoder.sh mpeg4 1 1 1
-./build/build-encoder.sh av1 1 1
-./build/build-encoder.sh vp8 1 1 1
-./build/build-encoder.sh vp9 1 1 1
-./build/build-encoder.sh theora 1 1 1
-./build/build-encoder.sh aac 1 1 1
-./build/build-encoder.sh ac3 1 1 1
-./build/build-encoder.sh dca 1 1 1
-./build/build-encoder.sh eac3 1 1 1
-./build/build-encoder.sh flac 1 1 1
-./build/build-encoder.sh opus 1 1 1
-./build/build-encoder.sh pcm 1 1 1
-./build/build-encoder.sh speex 1 1 1
-./build/build-encoder.sh vorbis 1 1 1
-./build/build-encoder.sh mp3lame 1 1 1
-
-
-./build/build-resample.sh 0 0 0
-./build/build-stretchpitch.sh 0 0 0
-./build/build-scale.sh 0 0 0
-
-./build/build-resample.sh 0 1 0
-./build/build-stretchpitch.sh 0 1 0
-./build/build-scale.sh 0 1 0
-
-./build/build-resample.sh 1 1 0
-./build/build-stretchpitch.sh 1 1 0
-./build/build-scale.sh 1 1 0
-
-./build/build-resample.sh 1 1 1
-./build/build-stretchpitch.sh 1 1 1
-./build/build-scale.sh 1 1 1
+if (($#)); then
+  for variant in "$@"; do build_variant "$variant"; done
+else
+  for variant in baseline atomic simd 64; do build_variant "$variant"; done
+fi

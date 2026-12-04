@@ -1,17 +1,21 @@
 import { base64 } from '@libmedia/common'
 import { AVCodecID } from '../codec'
+import getWasmSuffix from './getWasmSuffix'
 
 let supportAtomic = WebAssembly.validate(base64.base64ToUint8Array('AGFzbQEAAAABBgFgAX8BfwISAQNlbnYGbWVtb3J5AgMBgIACAwIBAAcJAQVsb2FkOAAACgoBCAAgAP4SAAAL'))
 let supportSimd = WebAssembly.validate(base64.base64ToUint8Array('AGFzbQEAAAABBQFgAAF7AhIBA2VudgZtZW1vcnkCAwGAgAIDAgEACgoBCABBAP0ABAAL'))
 
 export default function getWasmUrl(baseUrl: string, type: 'decoder' | 'encoder' | 'resampler' | 'scaler' | 'stretchpitcher', codecId?: AVCodecID): string {
 
-  let tag = defined(WASM_64) ? '-64' : (supportSimd ? '-simd' : (supportAtomic ? '-atomic' : ''))
+  const tag = getWasmSuffix(defined(WASM_64), supportAtomic, supportSimd)
+  if (tag === null) {
+    return null
+  }
 
   switch (type) {
     case 'decoder': {
 
-      if (codecId > AVCodecID.AV_CODEC_ID_FIRST_AUDIO && codecId <= AVCodecID.AV_CODEC_ID_PCM_SGA) {
+      if (codecId >= AVCodecID.AV_CODEC_ID_FIRST_AUDIO && codecId <= AVCodecID.AV_CODEC_ID_PCM_SGA) {
         return `${baseUrl}/decode/pcm${tag}.wasm`
       }
       else if (codecId >= AVCodecID.AV_CODEC_ID_ADPCM_IMA_QT && codecId <= AVCodecID.AV_CODEC_ID_ADPCM_XMD) {
@@ -20,6 +24,8 @@ export default function getWasmUrl(baseUrl: string, type: 'decoder' | 'encoder' 
 
       switch (codecId) {
         // mpeg1/2
+        case AVCodecID.AV_CODEC_ID_MPEG1VIDEO:
+          return `${baseUrl}/decode/mpeg1video${tag}.wasm`
         case AVCodecID.AV_CODEC_ID_MPEG2VIDEO:
           return `${baseUrl}/decode/mpeg2video${tag}.wasm`
         // H264
@@ -40,6 +46,11 @@ export default function getWasmUrl(baseUrl: string, type: 'decoder' | 'encoder' 
         // dts
         case AVCodecID.AV_CODEC_ID_DTS:
           return `${baseUrl}/decode/dca${tag}.wasm`
+        case AVCodecID.AV_CODEC_ID_TRUEHD:
+        case AVCodecID.AV_CODEC_ID_MLP:
+          return `${baseUrl}/decode/truehd${tag}.wasm`
+        case AVCodecID.AV_CODEC_ID_ALAC:
+          return `${baseUrl}/decode/alac${tag}.wasm`
         // MP3
         case AVCodecID.AV_CODEC_ID_MP3:
           return `${baseUrl}/decode/mp3${tag}.wasm`
@@ -124,7 +135,7 @@ export default function getWasmUrl(baseUrl: string, type: 'decoder' | 'encoder' 
     }
     case 'encoder': {
 
-      if (codecId > AVCodecID.AV_CODEC_ID_FIRST_AUDIO && codecId <= AVCodecID.AV_CODEC_ID_PCM_SGA) {
+      if (codecId >= AVCodecID.AV_CODEC_ID_FIRST_AUDIO && codecId <= AVCodecID.AV_CODEC_ID_PCM_SGA) {
         return `${baseUrl}/encode/pcm${tag}.wasm`
       }
 
