@@ -161,6 +161,8 @@ import createMessageChannel from './function/createMessageChannel'
 import type MSEPipeline from './mse/MSEPipeline'
 import StatsController from './StatsController'
 import getMediaSource from './function/getMediaSource'
+import { WebAudioDecoder, WebVideoDecoder } from '@libmedia/avcodec'
+import { readWasmResponse, resolveDecoderResource } from './function/resolveDecoderResource'
 import JitterBufferController from './JitterBufferController'
 import type SubtitleRender from './subtitle/SubtitleRender'
 import type { playerEventChanged, playerEventChanging, playerEventError, playerEventNoParam,
@@ -1373,7 +1375,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
             referrerPolicy: 'no-referrer-when-downgrade'
           }
           const response = await fetch(wasmUrl, params)
-          resource = await response.arrayBuffer()
+          resource = await readWasmResponse(response)
         }
         else {
           resource = wasmUrl
@@ -1387,6 +1389,34 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
       return resource
     }
+  }
+
+  private async getStreamDecoderResource(stream: AVStreamInterface) {
+    const codecpar = stream.codecpar
+    return resolveDecoderResource(
+      () => this.getResource('decoder', codecpar.codecId, codecpar.codecType),
+      async () => {
+        if (!this.options.enableWebCodecs || this.isAttachmentPicture(stream)) {
+          return false
+        }
+        if (codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {
+          return support.audioDecoder && WebAudioDecoder.isSupported(codecpar)
+        }
+        if (!support.videoDecoder) {
+          return false
+        }
+        if (this.options.enableHardware && await WebVideoDecoder.isSupported(codecpar, true)) {
+          return true
+        }
+        return WebVideoDecoder.isSupported(codecpar, false)
+      },
+      dumpUtils.dumpCodecName(codecpar.codecType, codecpar.codecId)
+    ).catch(error => {
+      if (this.status === AVPlayerStatus.CHANGING) {
+        this.status = this.lastStatus
+      }
+      throw error
+    })
   }
 
   private async createSubtitleRender(subtitleStream: AVStreamInterface, taskId: string) {
@@ -2295,20 +2325,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       this.demuxer2VideoDecoderChannel = createMessageChannel(this.options.enableWorker)
       this.videoDecoder2VideoRenderChannel = createMessageChannel(this.options.enableWorker)
 
-      let resource = await this.getResource('decoder', videoStream.codecpar.codecId, videoStream.codecpar.codecType)
-      if (!resource) {
-        if (support.videoDecoder) {
-          const isSupport = await VideoDecoder.isConfigSupported({
-            codec: getVideoCodec(videoStream.codecpar)
-          })
-          if (!isSupport.supported) {
-            logger.fatal(`${dumpUtils.dumpCodecName(videoStream.codecpar.codecType, videoStream.codecpar.codecId)} codecId ${videoStream.codecpar.codecId} not support`)
-          }
-        }
-        else {
-          logger.fatal(`${dumpUtils.dumpCodecName(videoStream.codecpar.codecType, videoStream.codecpar.codecId)} codecId ${videoStream.codecpar.codecId} not support`)
-        }
-      }
+      const resource = await this.getStreamDecoderResource(videoStream)
 
       // 注册一个视频解码任务
       await this.VideoDecoderThread.registerTask
@@ -2368,27 +2385,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       this.demuxer2AudioDecoderChannel = createMessageChannel(this.options.enableWorker)
       this.audioDecoder2AudioRenderChannel = createMessageChannel(this.options.enableWorker)
 
-      let resource = await this.getResource('decoder', audioStream.codecpar.codecId, audioStream.codecpar.codecType)
-
-      if (!resource) {
-        if (support.audioDecoder) {
-          const config: AudioDecoderConfig = {
-            codec: getAudioCodec(audioStream.codecpar),
-            sampleRate: audioStream.codecpar.sampleRate,
-            numberOfChannels: audioStream.codecpar.chLayout.nbChannels
-          }
-          if (audioStream.codecpar.extradata) {
-            config.description = mapUint8Array(audioStream.codecpar.extradata, reinterpret_cast<size>(audioStream.codecpar.extradataSize)).slice()
-          }
-          const isSupport = await AudioDecoder.isConfigSupported(config)
-          if (!isSupport.supported) {
-            logger.fatal(`${dumpUtils.dumpCodecName(audioStream.codecpar.codecType, audioStream.codecpar.codecId)} codecId ${audioStream.codecpar.codecId} not support`)
-          }
-        }
-        else {
-          logger.fatal(`${dumpUtils.dumpCodecName(audioStream.codecpar.codecType, audioStream.codecpar.codecId)} codecId ${audioStream.codecpar.codecId} not support`)
-        }
-      }
+      const resource = await this.getStreamDecoderResource(audioStream)
 
       // 注册一个音频解码任务
       await AVPlayer.AudioDecoderThread.registerTask
@@ -3939,17 +3936,18 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           })
         }
         else {
-          if (!array.has(AVPlayerSupportedCodecs, stream.codecpar.codecId)) {
+          if (!this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType)) {
             this.status = this.lastStatus
             logger.fatal(`select video stream(${stream.index}) not support`)
           }
+          const resource = await this.getStreamDecoderResource(stream)
           await this.doSeek(this.currentTime, stream.index, {
             onBeforeSeek: async () => {
               await AVPlayer.DemuxerThread.changeConnectStream(this.taskId, stream.index, this.selectedVideoStream.index)
               await this.VideoDecoderThread.reopenDecoder(
                 this.taskId,
                 serializeAVCodecParameters(stream.codecpar),
-                await this.getResource('decoder', stream.codecpar.codecId, AVMediaType.AVMEDIA_TYPE_VIDEO)
+                resource
               )
             }
           })
@@ -4072,16 +4070,17 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
             })
           }
           else {
-            if (!array.has(AVPlayerSupportedCodecs, stream.codecpar.codecId)) {
+            if (!this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType)) {
               this.status = this.lastStatus
               logger.fatal(`select audio stream(${stream.index}) not support`)
             }
+            const resource = await this.getStreamDecoderResource(stream)
             await AVPlayer.AudioDecoderThread.beforeReopenDecoder(this.taskId)
             await AVPlayer.DemuxerThread.changeConnectStream(this.taskId, stream.index, this.selectedAudioStream.index, true, true)
             await AVPlayer.AudioDecoderThread.reopenDecoder(
               this.taskId,
               serializeAVCodecParameters(stream.codecpar),
-              await this.getResource('decoder', stream.codecpar.codecId, AVMediaType.AVMEDIA_TYPE_AUDIO)
+              resource
             )
             if (this.audioEnded) {
               if (this.audioDecoder2AudioRenderChannel) {
@@ -4380,7 +4379,13 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @hidden
    */
   public async onGetDecoderResource(mediaType: AVMediaType, codecId: AVCodecID): Promise<WebAssemblyResource | string | ArrayBuffer> {
-    return this.getResource('decoder', codecId, mediaType)
+    // Stream analysis can continue without an optional software probe.
+    try {
+      return await this.getResource('decoder', codecId, mediaType)
+    }
+    catch {
+      logger.warn(`software probe unavailable for codec ${codecId}`)
+    }
   }
 
   /**

@@ -330,9 +330,7 @@ export default class AudioDecodePipeline extends Pipeline {
           resolve(errorType.CODEC_NOT_SUPPORT)
           return
         }
-        if (resource) {
-          task.resource = resource as WebAssemblyResource
-        }
+        task.resource = resource as WebAssemblyResource
         task.decoder.close()
         task.decoder = decoder
 

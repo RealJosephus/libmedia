@@ -651,7 +651,7 @@ export default class VideoDecodePipeline extends Pipeline {
 
       let softwareDecoder: WasmVideoDecoder | WebVideoDecoder
 
-      if (task.preferWebCodecs && support.videoDecoder && WebVideoDecoder.isSupported(codecpar, false)) {
+      if (task.preferWebCodecs && support.videoDecoder && await WebVideoDecoder.isSupported(codecpar, false)) {
         softwareDecoder = this.createWebCodecDecoder(task, false)
       }
       else {
@@ -688,9 +688,7 @@ export default class VideoDecodePipeline extends Pipeline {
           }
         }
 
-        if (resource) {
-          task.resource = resource as WebAssemblyResource
-        }
+        task.resource = resource as WebAssemblyResource
 
         if (task.targetDecoder === task.softwareDecoder) {
           const ret = await this.openSoftwareDecoder(task)
@@ -730,7 +728,7 @@ export default class VideoDecodePipeline extends Pipeline {
 
       if (task.preferWebCodecs
         && support.videoDecoder
-        && WebVideoDecoder.isSupported(codecpar, false)
+        && await WebVideoDecoder.isSupported(codecpar, false)
         && task.softwareDecoder instanceof WasmVideoDecoder
       ) {
         task.softwareDecoder.close()
