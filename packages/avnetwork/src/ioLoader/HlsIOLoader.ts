@@ -37,10 +37,9 @@ import type { MasterPlaylist, MediaPlaylist, Playlist, Segment } from '@libmedia
 import type { FetchInfo } from './FetchIOLoader'
 import FetchIOLoader from './FetchIOLoader'
 import AESDecryptPipe from '../bsp/aes/AESDecryptPipe'
+import { initSectionId, segmentIV, segmentRange } from './hlsSegment'
 
-const FETCHED_HISTORY_LIST_MAX = 10
-
-function getFetchParams(info: FetchInfo, method: string = 'GET') {
+function getFetchParams(info: FetchInfo) {
   const params: Data = {
     method: 'GET',
     headers: {},
@@ -73,10 +72,11 @@ async function fetchMediaPlayList(url: string, info: FetchInfo, options: IOLoade
           ...getFetchParams(info),
           signal
         })
+        if (!res.ok) throw new Error(`Playlist returned HTTP ${res.status}`)
         const text = await res.text()
         const mediaPlayList = hlsParser(text) as MediaPlaylist
 
-        if (options.isLive && (!mediaPlayList.segments || mediaPlayList.segments.length < 2)) {
+        if (options.isLive && !mediaPlayList.endlist && mediaPlayList.segments.length < 2) {
           let wait = 5
           if (mediaPlayList.segments?.length) {
             wait = mediaPlayList.segments[0].duration * (2 - mediaPlayList.segments.length)
@@ -84,7 +84,7 @@ async function fetchMediaPlayList(url: string, info: FetchInfo, options: IOLoade
           logger.warn(`wait for min buffer time, now segments: ${mediaPlayList.segments.length}`)
           await new Sleep(wait)
           retryCount = 0
-          done()
+          return done()
         }
         resolve(mediaPlayList)
       }
@@ -101,7 +101,7 @@ async function fetchMediaPlayList(url: string, info: FetchInfo, options: IOLoade
         }
         else {
           logger.error('HLSLoader: exception, fetch slice error')
-          reject()
+          reject(error)
         }
       }
     }
@@ -116,14 +116,12 @@ class MediaLoader {
 
   private mediaPlayList: MediaPlaylist
 
-  private fetchedMap: Map<string, boolean>
-
-  private fetchedHistoryList: string[]
+  private lastSequence: bigint = -1n
 
   private mediaListUrl: string
 
   private segmentIndex: number
-  private currentUri: string
+  private currentSegment: Segment
 
   private loader: FetchIOLoader
 
@@ -133,7 +131,7 @@ class MediaLoader {
   private currentKey: ArrayBuffer
   private aesDecryptPipe: AESDecryptPipe
 
-  private initLoaded: boolean
+  private loadedInit: string = null
   private isInitLoader: boolean
 
   private minBuffer: number
@@ -146,12 +144,10 @@ class MediaLoader {
   private signal: AbortController
 
   constructor(options: IOLoaderOptions, info: FetchInfo, mediaListUrl?: string, mediaPlayList?: MediaPlaylist) {
-    this.options = options
+    this.options = { ...options }
     this.info = info
 
     this.segmentIndex = 0
-    this.fetchedMap = new Map()
-    this.fetchedHistoryList = []
     this.keyMap = new Map()
     this.aborted = false
 
@@ -163,26 +159,14 @@ class MediaLoader {
   public setMediaPlayList(mediaListUrl: string, mediaPlayList: MediaPlaylist) {
 
     if (this.options.isLive) {
-      this.fetchedMap.clear()
-      this.fetchedHistoryList.length = 0
-      this.segmentIndex = 0
-      const currentSegment = mediaPlayList.segments.find((segment) => {
-        return segment.uri === this.currentUri
-      })
-      if (currentSegment) {
-        mediaPlayList.segments.forEach((segment, index) => {
-          if (segment.mediaSequenceNumber === currentSegment.mediaSequenceNumber + 1) {
-            this.segmentIndex = index
-          }
-          else if (segment.mediaSequenceNumber <= currentSegment.mediaSequenceNumber) {
-            this.fetchedMap.set(segment.uri, true)
-            this.fetchedHistoryList.push(segment.uri)
-          }
-        })
-        while (this.fetchedHistoryList.length >= FETCHED_HISTORY_LIST_MAX) {
-          this.fetchedMap.delete(this.fetchedHistoryList.shift())
-        }
-      }
+      const current = this.currentSegment
+      const matched = current ? mediaPlayList.segments.findIndex(segment =>
+        (current.programDateTime && segment.programDateTime?.getTime() === current.programDateTime.getTime())
+        || (urlUtil.buildAbsoluteURL(mediaListUrl, segment.uri) === urlUtil.buildAbsoluteURL(this.mediaListUrl, current.uri)
+          && segment.byterange?.offset === current.byterange?.offset && segment.byterange?.length === current.byterange?.length)
+      ) : -1
+      this.segmentIndex = matched + 1
+      this.lastSequence = matched < 0 ? -1n : BigInt(mediaPlayList.segments[matched].mediaSequenceExact)
     }
 
     this.mediaListUrl = mediaListUrl
@@ -191,12 +175,9 @@ class MediaLoader {
     if (this.mediaPlayList.endlist) {
       this.options.isLive = false
     }
-    this.initLoaded = true
-    if (this.mediaPlayList.segments.length && this.mediaPlayList.segments[0].map) {
-      this.initLoaded = false
-    }
+    this.loadedInit = null
 
-    if (this.mediaPlayList.lowLatencyCompatibility) {
+    if (this.options.isLive && this.lastSequence < 0n && this.mediaPlayList.lowLatencyCompatibility) {
       const buffer = this.mediaPlayList.lowLatencyCompatibility.partHoldBack
         || this.mediaPlayList.lowLatencyCompatibility.holdBack
         || this.minBuffer
@@ -236,16 +217,7 @@ class MediaLoader {
           }
         }
       }
-      this.fetchedMap.clear()
-      this.fetchedHistoryList.length = 0
-      for (let i = 0; i < segIndex; i++) {
-        const segment = this.mediaPlayList.segments[i]
-        this.fetchedMap.set(segment.uri, true)
-        this.fetchedHistoryList.push(segment.uri)
-      }
-      while (this.fetchedHistoryList.length >= FETCHED_HISTORY_LIST_MAX) {
-        this.fetchedMap.delete(this.fetchedHistoryList.shift())
-      }
+      if (segIndex > 0) this.lastSequence = BigInt(this.mediaPlayList.segments[segIndex - 1].mediaSequenceExact)
       this.segmentIndex = segIndex
       this.minBuffer = cache
     }
@@ -255,7 +227,7 @@ class MediaLoader {
     return this.mediaListUrl
   }
 
-  private async checkNeedDecrypt(key: Segment['key'], uri: string, sequence: number) {
+  private async checkNeedDecrypt(key: Segment['key'], uri: string, sequence: string) {
 
     if (!key) {
       this.aesDecryptPipe = null
@@ -276,25 +248,19 @@ class MediaLoader {
       logger.fatal(`m3u8 ts not support EXT-X-KEY METHOD ${key.method}`)
     }
 
-    const keyUrl = key.uri
+    const keyUrl = urlUtil.buildAbsoluteURL(this.mediaListUrl, key.uri)
 
     if (this.keyMap.has(keyUrl)) {
       this.currentKey = this.keyMap.get(keyUrl)
     }
     else {
-      this.currentKey = await (await fetch(urlUtil.buildAbsoluteURL(this.mediaListUrl, keyUrl), getFetchParams(this.info))).arrayBuffer()
+      const response = await fetch(keyUrl, getFetchParams(this.info))
+      if (!response.ok) throw new Error(`HLS key returned HTTP ${response.status}`)
+      this.currentKey = await response.arrayBuffer()
       this.keyMap.set(keyUrl, this.currentKey)
     }
 
-    if (key.iv) {
-      this.currentIV = key.iv.buffer
-    }
-    else {
-      const iv = new Uint8Array(16)
-      const dataView = new DataView(iv.buffer)
-      dataView.setUint32(12, sequence, false)
-      this.currentIV = iv.buffer
-    }
+    this.currentIV = segmentIV(key.iv, sequence)
     this.aesDecryptPipe = new AESDecryptPipe(key.method.toLocaleLowerCase().indexOf('ctr') > 0 ? AesMode.CTR : AesMode.CBC)
     this.aesDecryptPipe.onFlush = async (buffer) => {
       return this.loader.read(buffer)
@@ -346,40 +312,22 @@ class MediaLoader {
         return ret
       }
       else {
-        if (!this.isInitLoader) {
-          if (this.options.isLive) {
-            this.fetchedMap.set(this.currentUri, true)
-            if (this.fetchedHistoryList.length === FETCHED_HISTORY_LIST_MAX) {
-              this.fetchedMap.delete(this.fetchedHistoryList.shift())
-            }
-            this.fetchedHistoryList.push(this.currentUri)
-            this.segmentIndex++
-          }
-          else {
-            this.segmentIndex++
-            if (this.segmentIndex >= this.mediaPlayList.segments.length) {
-              return IOError.END
-            }
-          }
-        }
-        else {
-          this.initLoaded = true
+        if (!this.isInitLoader && !this.options.isLive) {
+          this.segmentIndex++
         }
         this.loader = null
       }
     }
 
     if (this.options.isLive) {
-      const segments = this.mediaPlayList.segments.filter((segment) => {
-        return segment.uri && !this.fetchedMap.get(segment.uri)
-      })
-
-      if (!segments.length) {
+      this.segmentIndex = this.mediaPlayList.segments.findIndex(segment =>
+        segment.uri && BigInt(segment.mediaSequenceExact) > this.lastSequence)
+      if (this.segmentIndex < 0) {
         if (this.mediaPlayList.endlist) {
           return IOError.END
         }
 
-        const wait = (this.minBuffer - (getTimestamp() - this.mediaPlayList.timestamp) / 1000) / 2
+        const wait = (this.mediaPlayList.targetDuration - (getTimestamp() - this.mediaPlayList.timestamp) / 1000) / 2
         if (wait > 0) {
           this.sleep = new Sleep(wait)
           await this.sleep
@@ -399,82 +347,30 @@ class MediaLoader {
         return this.read(buffer)
       }
 
-      this.isInitLoader = !!(segments[0].map?.uri && !this.initLoaded)
-
-      this.currentUri = segments[0].uri
-
-      if (!this.isInitLoader) {
-        await this.checkNeedDecrypt(segments[0].key, this.currentUri, this.segmentIndex + (this.mediaPlayList.mediaSequenceBase || 0))
-      }
-      else if (segments[0].map?.key) {
-        await this.checkNeedDecrypt(segments[0].map.key, segments[0].map.uri, this.segmentIndex + (this.mediaPlayList.mediaSequenceBase || 0))
-      }
-
-      this.loader = new FetchIOLoader(object.extend({}, this.options, { disableSegment: true, loop: false }))
-
-      const url = urlUtil.buildAbsoluteURL(this.mediaListUrl, this.isInitLoader ? segments[0].map.uri : this.currentUri)
-      const range = {
-        from: 0,
-        to: -1
-      }
-      const byteRange = this.isInitLoader ? segments[0].map.byterange : segments[0].byterange
-      if (byteRange) {
-        range.from = byteRange.offset
-        range.to = byteRange.offset + byteRange.length
-      }
-
-      await this.loader.open(
-        object.extend({}, this.info, {
-          url
-        }),
-        range
-      )
-      const ret = await (this.aesDecryptPipe ? this.aesDecryptPipe.read(buffer) : this.loader.read(buffer))
-      if (ret > 10) {
-        return this.handleSlice(ret, buffer)
-      }
-      return ret
     }
-    else {
-      this.loader = new FetchIOLoader(object.extend({}, this.options, { disableSegment: true, loop: false }))
+    const segments = this.mediaPlayList.segments
+    let segment = segments[this.segmentIndex]
+    while (segment && !segment.uri) segment = segments[++this.segmentIndex]
+    if (!segment) return IOError.END
 
-      let segment = this.mediaPlayList.segments[this.segmentIndex]
-      while (segment && !segment.uri) {
-        segment = this.mediaPlayList.segments[++this.segmentIndex]
-      }
-
-      this.isInitLoader = !!(segment.map?.uri && !this.initLoaded)
-
-      if (!this.isInitLoader) {
-        await this.checkNeedDecrypt(segment.key, segment.uri, this.segmentIndex + (this.mediaPlayList.mediaSequenceBase || 0))
-      }
-      else if (segment.map?.key) {
-        await this.checkNeedDecrypt(segment.map.key, segment.map.uri, this.segmentIndex + (this.mediaPlayList.mediaSequenceBase || 0))
-      }
-
-      const url = urlUtil.buildAbsoluteURL(this.mediaListUrl, this.isInitLoader ? segment.map.uri : segment.uri)
-      const range = {
-        from: 0,
-        to: -1
-      }
-      const byteRange = this.isInitLoader ? segment.map.byterange : segment.byterange
-      if (byteRange) {
-        range.from = byteRange.offset
-        range.to = byteRange.offset + byteRange.length
-      }
-
-      await this.loader.open(
-        object.extend({}, this.info, {
-          url
-        }),
-        range
-      )
-      const ret = await (this.aesDecryptPipe ? this.aesDecryptPipe.read(buffer) : this.loader.read(buffer))
-      if (ret > 10) {
-        return this.handleSlice(ret, buffer)
-      }
-      return ret
+    const init = initSectionId(segment)
+    this.isInitLoader = init !== null && init !== this.loadedInit
+    const resource = this.isInitLoader ? segment.map : segment
+    const url = urlUtil.buildAbsoluteURL(this.mediaListUrl, resource.uri)
+    const range = segmentRange(resource.byterange)
+    if (this.isInitLoader && resource.key?.method.toLowerCase() === 'aes-128' && !resource.key.iv) {
+      throw new Error('An encrypted HLS initialization section requires an explicit IV')
     }
+    await this.checkNeedDecrypt(resource.key, resource.uri, segment.mediaSequenceExact)
+    this.loader = new FetchIOLoader({ ...this.options, disableSegment: true, loop: false })
+    await this.loader.open({ ...this.info, url }, range)
+    this.loadedInit = init
+    if (!this.isInitLoader) {
+      this.currentSegment = segment
+      this.lastSequence = BigInt(segment.mediaSequenceExact)
+    }
+    ret = await (this.aesDecryptPipe ? this.aesDecryptPipe.read(buffer) : this.loader.read(buffer))
+    return ret > 10 ? this.handleSlice(ret, buffer) : ret
   }
 
   public async seek(timestamp: int64, start: number = 0) {
@@ -499,7 +395,11 @@ class MediaLoader {
     if (index === -1) {
       index = this.mediaPlayList.segments.length - 1
     }
-    this.segmentIndex = index
+    this.segmentIndex = Math.max(0, index)
+    this.currentSegment = null
+    this.loadedInit = null
+    this.pendingBuffer = null
+    this.lastSequence = index > 0 ? BigInt(this.mediaPlayList.segments[index - 1].mediaSequenceExact) : -1n
     this.aborted = false
     return 0
   }
@@ -572,6 +472,7 @@ export default class HlsIOLoader extends IOLoader {
   private async fetchMasterPlayList() {
     try {
       const res = await fetch(this.info.url, getFetchParams(this.info))
+      if (!res.ok) throw new Error(`Playlist returned HTTP ${res.status}`)
       const text = await res.text()
 
       const playList: Playlist = hlsParser(text)
@@ -648,7 +549,7 @@ export default class HlsIOLoader extends IOLoader {
       else {
         const mediaPlayList = playList as MediaPlaylist
 
-        if (this.options.isLive && (!mediaPlayList.segments || mediaPlayList.segments.length < 2)) {
+        if (this.options.isLive && !mediaPlayList.endlist && mediaPlayList.segments.length < 2) {
           let wait = 5
           if (mediaPlayList.segments?.length) {
             wait = mediaPlayList.segments[0].duration * (2 - mediaPlayList.segments.length)

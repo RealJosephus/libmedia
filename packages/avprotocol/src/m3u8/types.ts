@@ -373,6 +373,7 @@ class Segment extends Data {
   byterange: Byterange
   discontinuity?: boolean
   mediaSequenceNumber: number
+  mediaSequenceExact: string
   discontinuitySequence: number
   key?: Key
   map: MediaInitializationSection
@@ -390,6 +391,7 @@ class Segment extends Data {
     byterange,
     discontinuity,
     mediaSequenceNumber = 0,
+    mediaSequenceExact = String(mediaSequenceNumber),
     discontinuitySequence = 0,
     key,
     map,
@@ -407,6 +409,7 @@ class Segment extends Data {
     this.byterange = byterange
     this.discontinuity = discontinuity
     this.mediaSequenceNumber = mediaSequenceNumber
+    this.mediaSequenceExact = mediaSequenceExact
     this.discontinuitySequence = discontinuitySequence
     this.key = key
     this.map = map

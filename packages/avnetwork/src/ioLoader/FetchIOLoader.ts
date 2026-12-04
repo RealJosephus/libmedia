@@ -145,30 +145,16 @@ export default class FetchIOLoader extends IOLoader {
   public async open(info: FetchInfo, range: Range = { from: 0, to: -1 }) {
 
     this.info = info
-    this.range = range
-
-    if (!this.range.to) {
-      this.range.to = -1
-    }
-
-    this.range.from = Math.max(this.range.from, 0)
-
-    this.startBytes = 0
-    this.endBytes = -1
-    this.eofIndex = -1
+    this.range = { from: Math.max(range.from ?? 0, 0), to: range.to ?? -1 }
+    this.startBytes = this.range.from
+    this.endBytes = this.range.to
+    this.eofIndex = this.range.to
+    this.contentLength = undefined
     this.receivedLength = 0
     this.buffers = []
     this.supportRange = true
     this.aborted = false
     this.bandwidth = 0
-
-    if (this.range.to > 0) {
-      this.eofIndex = range.to
-    }
-
-    if (this.range && !this.options.isLive) {
-      this.startBytes = this.range.from ?? 0
-    }
 
     this.status = IOLoaderStatus.CONNECTING
 
@@ -190,9 +176,6 @@ export default class FetchIOLoader extends IOLoader {
         if (this.supportRange) {
           this.endBytes = Math.min(this.startBytes + this.options.preload - 1, this.eofIndex)
         }
-      }
-      else {
-        this.endBytes = -1
       }
     }
 
@@ -263,8 +246,9 @@ export default class FetchIOLoader extends IOLoader {
         params.headers[key] = value
       })
     }
-    if (!this.options.isLive && !this.options.disableSegment) {
-      params.headers['range'] = `bytes=${this.startBytes}-${this.endBytes > 0 ? this.endBytes : ''}`
+    const explicitRange = this.range.from > 0 || this.range.to >= 0
+    if (explicitRange || (!this.options.isLive && !this.options.disableSegment)) {
+      params.headers['range'] = `bytes=${this.startBytes}-${this.endBytes >= 0 ? this.endBytes : ''}`
     }
 
     if (this.info.httpOptions?.credentials) {
@@ -289,6 +273,15 @@ export default class FetchIOLoader extends IOLoader {
       const res = await fetch(this.info.url, params)
       const openStart = getTimestamp()
       this.delay = openStart - start
+      if (explicitRange && res.ok) {
+        const contentRange = res.headers.get('Content-Range')
+        const bounds = contentRange?.match(/^bytes (\d+)-(\d+)\/(?:\d+|\*)$/i)
+        if (res.status !== 206 || (contentRange && (!bounds || Number(bounds[1]) !== this.startBytes
+          || (this.endBytes >= 0 && Number(bounds[2]) !== this.endBytes)))) {
+          await res.body?.cancel()
+          throw new Error('Server did not return the requested byte range')
+        }
+      }
       if (res.ok && (res.status >= 200 && res.status <= 299)) {
         this.reader = this.options.enableBandwidthReader ? this.getBandwidthReader(res.body.getReader(), openStart) : res.body.getReader()
       }
@@ -351,11 +344,11 @@ export default class FetchIOLoader extends IOLoader {
     const { value, done } = await this.reader.read()
 
     if (done) {
-      if (this.contentLength !== undefined && (this.receivedLength + this.range.from) < this.endBytes + 1) {
+      if (this.endBytes >= 0 && (this.receivedLength + this.range.from) < this.endBytes + 1) {
         this.status = IOLoaderStatus.ERROR
         logger.fatal('Fetch stream meet Early-EOF')
       }
-      else if (this.options.isLive || this.options.disableSegment || (this.receivedLength + this.range.from) >= this.eofIndex) {
+      else if (this.options.isLive || this.options.disableSegment || (this.receivedLength + this.range.from) > this.eofIndex) {
         this.status = IOLoaderStatus.COMPLETE
         this.startBytes = 0
         return pos > 0 ? (pos + preLen) : (preLen > 0 ? preLen : IOError.END)
@@ -374,11 +367,16 @@ export default class FetchIOLoader extends IOLoader {
         this.startBytes = this.endBytes + 1
         this.endBytes = Math.min(this.startBytes + this.options.preload - 1, this.eofIndex)
 
-        return this.readInterval(buffer.subarray(pos, undefined, true), pos)
+        return this.readInterval(buffer.subarray(pos, undefined, true), preLen + pos)
       }
     }
     else {
 
+      if (this.range.to >= 0 && this.range.from + this.receivedLength + value.length > this.range.to + 1) {
+        await this.reader.cancel()
+        this.status = IOLoaderStatus.ERROR
+        logger.fatal('Fetch stream exceeded the requested range')
+      }
       this.receivedLength += value.length
 
       if (value.length > buffer.length - pos) {
@@ -403,7 +401,7 @@ export default class FetchIOLoader extends IOLoader {
     if (!this.supportRange) {
       return errorType.OPERATE_NOT_SUPPORT
     }
-    if (this.eofIndex > 0 && Number(pos) > this.eofIndex) {
+    if (this.eofIndex >= 0 && Number(pos) > this.eofIndex) {
       return errorType.INVALID_PARAMETERS
     }
 

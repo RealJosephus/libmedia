@@ -89,8 +89,12 @@ function parseEXTINF(param: string) {
 }
 
 function parseBYTERANGE(param: string): Byterange {
-  const pair = utils.splitAt(param, '@')
-  return { length: utils.toNumber(pair[0]), offset: pair[1] ? utils.toNumber(pair[1]) : -1 }
+  const parts = /^(\d+)(?:@(\d+))?$/.exec(param)
+  if (!parts) throw new RangeError('Invalid HLS byte range')
+  const length = Number(parts[1])
+  const offset = parts[2] === undefined ? -1 : Number(parts[2])
+  if (length <= 0 || !Number.isSafeInteger(length) || !Number.isSafeInteger(offset)) throw new RangeError('Invalid HLS byte range')
+  return { length, offset }
 }
 
 function parseResolution(str: string) {
@@ -117,11 +121,10 @@ function parseAllowedCpc(str: string) {
 }
 
 function parseIV(str: string): Uint8Array {
-  const iv = utils.hexToByteSequence(str)
-  if (iv.length !== 16) {
-    logger.error('IV must be a 128-bit unsigned integer')
+  if (!/^0x[0-9a-f]{1,32}$/i.test(str)) {
+    throw new RangeError('IV must be a 128-bit unsigned integer')
   }
-  return iv
+  return utils.hexToByteSequence(str.slice(2).padStart(32, '0'))
 }
 
 function parseUserAttribute(str: string) {
@@ -226,9 +229,13 @@ function parseTagParam(name: string, param: string) {
       return [null, null]
     case 'EXT-X-VERSION':
     case 'EXT-X-TARGETDURATION':
-    case 'EXT-X-MEDIA-SEQUENCE':
     case 'EXT-X-DISCONTINUITY-SEQUENCE':
       return [utils.toNumber(param), null]
+    case 'EXT-X-MEDIA-SEQUENCE':
+      if (!/^\d{1,20}$/.test(param) || BigInt(param) > 0xffffffffffffffffn) {
+        logger.fatal('Invalid EXT-X-MEDIA-SEQUENCE')
+      }
+      return [BigInt(param), null]
     case 'EXT-X-CUE-OUT':
       // For backwards compatibility: attributes list is optional,
       // if only a number is found, use it as the duration
@@ -503,11 +510,14 @@ function parseSegment(
   uri: string,
   start: number,
   end: number,
-  mediaSequenceNumber: number,
+  mediaSequenceNumber: bigint,
   discontinuitySequence: number,
-  params: Record<string, any>
+  params: Record<string, any>,
+  previousKey?: Key
 ) {
-  const segment = new Segment({ uri, mediaSequenceNumber, discontinuitySequence })
+  const segment = new Segment({
+    uri, mediaSequenceNumber: Number(mediaSequenceNumber), mediaSequenceExact: String(mediaSequenceNumber), discontinuitySequence
+  })
   let mapHint = false
   let partHint = false
   for (let i = start; i <= end; i++) {
@@ -564,7 +574,7 @@ function parseSegment(
       segment.map = new MediaInitializationSection({
         uri: attributes['URI'],
         byterange: attributes['BYTERANGE'],
-        key: segment.key
+        key: segment.key === undefined ? previousKey : segment.key
       })
     }
     else if (name === 'EXT-X-PROGRAM-DATE-TIME') {
@@ -697,7 +707,7 @@ function parsePrefetchSegment(
 function parseMediaPlaylist(lines: Line[], params: Record<string, any>) {
   const playlist = new MediaPlaylist()
   let segmentStart = -1
-  let mediaSequence = 0
+  let mediaSequence = 0n
   let discontinuityFound = false
   let prefetchFound = false
   let discontinuitySequence = 0
@@ -730,7 +740,8 @@ function parseMediaPlaylist(lines: Line[], params: Record<string, any>) {
       if (playlist.segments.length > 0) {
         logger.fatal('The EXT-X-MEDIA-SEQUENCE tag MUST appear before the first Media Segment in the Playlist.')
       }
-      playlist.mediaSequenceBase = mediaSequence = value
+      mediaSequence = value
+      playlist.mediaSequenceBase = Number(value)
     }
     else if (name === 'EXT-X-DISCONTINUITY-SEQUENCE') {
       if (playlist.segments.length > 0) {
@@ -806,7 +817,7 @@ function parseMediaPlaylist(lines: Line[], params: Record<string, any>) {
         params.compatibleVersion = 9
       }
       playlist.skip = attributes['SKIPPED-SEGMENTS']
-      mediaSequence += playlist.skip
+      mediaSequence += BigInt(playlist.skip)
     }
     else if (name === 'EXT-X-PREFETCH') {
       const segment = parsePrefetchSegment(
@@ -814,7 +825,7 @@ function parseMediaPlaylist(lines: Line[], params: Record<string, any>) {
         value,
         segmentStart === -1 ? index : segmentStart,
         index - 1,
-        mediaSequence++,
+        Number(mediaSequence++),
         discontinuitySequence,
         params
       )
@@ -848,7 +859,7 @@ function parseMediaPlaylist(lines: Line[], params: Record<string, any>) {
       if (prefetchFound) {
         logger.fatal('These segments must appear after all complete segments.')
       }
-      const segment = parseSegment(lines, line, segmentStart, index - 1, mediaSequence++, discontinuitySequence, params)
+      const segment = parseSegment(lines, line, segmentStart, index - 1, mediaSequence++, discontinuitySequence, params, currentKey)
       if (segment) {
         if (segment.key === null) {
           currentKey = undefined
@@ -862,7 +873,7 @@ function parseMediaPlaylist(lines: Line[], params: Record<string, any>) {
     }
   }
   if (segmentStart !== -1) {
-    const segment = parseSegment(lines, '', segmentStart, lines.length - 1, mediaSequence++, discontinuitySequence, params)
+    const segment = parseSegment(lines, '', segmentStart, lines.length - 1, mediaSequence++, discontinuitySequence, params, currentKey)
     if (segment) {
       if (segment.key === null) {
         currentKey = undefined
@@ -894,7 +905,7 @@ function addSegment(
   currentKey?: Key,
   currentMap?: MediaInitializationSection
 ): [number, Key, MediaInitializationSection] {
-  const { discontinuity, key, map, byterange, uri } = segment
+  const { discontinuity, key, map } = segment
   if (discontinuity) {
     segment.discontinuitySequence = discontinuitySequence + 1
   }
@@ -904,19 +915,13 @@ function addSegment(
   if (!map) {
     segment.map = currentMap!
   }
-  if (byterange && byterange.offset === -1) {
-    const { segments } = playlist
-    if (segments.length > 0) {
-      const prevSegment = segments[segments.length - 1]!
-      if (prevSegment.byterange && prevSegment.uri === uri) {
-        byterange.offset = prevSegment.byterange.offset + prevSegment.byterange.length
+  for (const resource of [segment, map]) {
+    if (resource?.byterange?.offset === -1) {
+      const previous = playlist.segments[playlist.segments.length - 1]
+      if (!previous?.byterange || previous.uri !== resource.uri) {
+        throw new RangeError('An implicit HLS byte offset requires a preceding range in the same resource')
       }
-      else {
-        logger.fatal('If offset of EXT-X-BYTERANGE is not present, a previous Media Segment MUST be a sub-range of the same media resource')
-      }
-    }
-    else {
-      logger.fatal('If offset of EXT-X-BYTERANGE is not present, a previous Media Segment MUST appear in the Playlist file')
+      resource.byterange.offset = previous.byterange.offset + previous.byterange.length
     }
   }
   playlist.segments.push(segment)
