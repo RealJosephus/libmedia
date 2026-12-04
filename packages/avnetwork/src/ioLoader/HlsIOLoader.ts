@@ -362,7 +362,7 @@ class MediaLoader {
       throw new Error('An encrypted HLS initialization section requires an explicit IV')
     }
     await this.checkNeedDecrypt(resource.key, resource.uri, segment.mediaSequenceExact)
-    this.loader = new FetchIOLoader({ ...this.options, disableSegment: true, loop: false })
+    this.loader = new FetchIOLoader({ ...this.options, disableSegment: true })
     await this.loader.open({ ...this.info, url }, range)
     this.loadedInit = init
     if (!this.isInitLoader) {
