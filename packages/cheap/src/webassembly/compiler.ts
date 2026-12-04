@@ -3,7 +3,7 @@ import * as config from '../config'
 import { nearestPowerOf2 } from '@libmedia/common/math'
 import { is, object, concatTypeArray, browser, os, wasm } from '@libmedia/common'
 import { IOReader, IOError, IOWriter, BufferWriter } from '@libmedia/common/io'
-import { checkedWasmResponse } from './wasmResponse'
+import { fetchWasmResponse } from './wasmResponse'
 
 export interface WebAssemblyResource {
   readonly tableSize: number
@@ -304,6 +304,13 @@ export default async function compile(source: WebAssemblySource, options: Compil
     initFuncs: options.child ? [] : ['__wasm_apply_data_relocs', '_initialize']
   }, options)
 
+  let response: Response
+  let abortController: AbortController
+  if (is.string(source.source)) {
+    if (typeof AbortController === 'function') abortController = new AbortController()
+    response = await fetchWasmResponse(source.source, abortController?.signal)
+  }
+
   if (is.number(source.dataSize) && is.number(source.tableSize)) {
     tableSize = source.dataSize
     dataSize = source.dataSize
@@ -311,18 +318,10 @@ export default async function compile(source: WebAssemblySource, options: Compil
     dataAlign = source.dataAlign
     bssSize = source.bssSize
     if (is.string(source.source)) {
-      const params: Partial<any> = {
-        method: 'GET',
-        headers: {},
-        mode: 'cors',
-        cache: 'default',
-        referrerPolicy: 'no-referrer-when-downgrade'
-      }
       if (is.func(WebAssembly.compileStreaming)) {
-        module = await WebAssembly.compileStreaming(fetch(source.source, params).then(checkedWasmResponse))
+        module = await WebAssembly.compileStreaming(response)
       }
       else {
-        const response = checkedWasmResponse(await fetch(source.source, params))
         buffer = await response.arrayBuffer()
         module = await WebAssembly.compile(buffer)
       }
@@ -339,7 +338,7 @@ export default async function compile(source: WebAssemblySource, options: Compil
       bufferEnded: false,
       compileStopped: false,
       error: '',
-      abortController: null,
+      abortController,
 
       pullResolve: null,
       bufferResolve: null,
@@ -350,24 +349,11 @@ export default async function compile(source: WebAssemblySource, options: Compil
       options
     }
 
-    const response = new Response(
+    const rewrittenResponse = new Response(
       new ReadableStream({
         async start(controller) {
           if (is.string(source.source)) {
-            if (typeof AbortController === 'function') {
-              context.abortController = new AbortController()
-            }
-            const params: Partial<any> = {
-              method: 'GET',
-              headers: {},
-              mode: 'cors',
-              cache: 'default',
-              referrerPolicy: 'no-referrer-when-downgrade',
-              signal: context.abortController?.signal
-            }
-
-            const res = checkedWasmResponse(await fetch(source.source, params))
-            const reader = res.body.getReader()
+            const reader = response.body.getReader()
 
             const buffers: Uint8Array[] = []
             context.ioReader.onFlush = async (buffer: Uint8Array) => {
@@ -480,10 +466,10 @@ export default async function compile(source: WebAssemblySource, options: Compil
     )
 
     if (is.func(WebAssembly.compileStreaming)) {
-      module = await WebAssembly.compileStreaming(response)
+      module = await WebAssembly.compileStreaming(rewrittenResponse)
     }
     else {
-      module = await WebAssembly.compile(await response.arrayBuffer())
+      module = await WebAssembly.compile(await rewrittenResponse.arrayBuffer())
     }
 
     buffer = is.string(source.source)
