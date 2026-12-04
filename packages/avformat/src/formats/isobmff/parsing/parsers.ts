@@ -74,6 +74,7 @@ import pasp from './pasp'
 import hvcc from './hvcc'
 import av1c from './av1c'
 import dvcc from './dvcc'
+import { readClli, readMdcv } from './staticHdr'
 
 import mktag from '../../../function/mktag'
 
@@ -128,6 +129,8 @@ number,
   [mktag(BoxType.HVCC)]: hvcc,
   [mktag(BoxType.AV1C)]: av1c,
 
+  [mktag(BoxType.CLLI)]: readClli,
+  [mktag(BoxType.MDCV)]: readMdcv,
   [mktag(BoxType.DVCC)]: dvcc,
   [mktag(BoxType.DVVC)]: dvcc,
   [mktag(BoxType.DVWC)]: dvcc

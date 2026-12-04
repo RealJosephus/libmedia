@@ -129,13 +129,18 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
       await ioReader.skip(2)
 
       while (ioReader.getPos() < endPos) {
+        const remaining = Number(endPos - ioReader.getPos())
+        if (remaining < 8) {
+          await ioReader.skip(remaining)
+          break
+        }
         const size = await ioReader.readUint32()
         const type = await ioReader.readUint32()
 
-        if (size === 0) {
-          logger.warn('stsd video invalid box size 0, skip')
+        if (size < 8 || size > remaining) {
+          logger.warn('Invalid child box size in video sample entry')
           await ioReader.skip(Number(endPos - ioReader.getPos()))
-          continue
+          break
         }
 
         if (type === mktag(BoxType.AVCC)) {

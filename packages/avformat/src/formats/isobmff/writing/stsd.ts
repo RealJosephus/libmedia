@@ -44,6 +44,7 @@ import wave from './wave'
 import dac3 from './dac3'
 import dec3 from './dec3'
 import dvcc from './dvcc'
+import writeStaticHdr from './staticHdr'
 import digital2Tag from '../../../function/digital2Tag'
 import mktag from '../../../function/mktag'
 
@@ -407,6 +408,7 @@ function writeEncvTag(ioWriter: IOWriterSync, stream: AVStream, isobmffContext: 
   writeVideoTagHeader(ioWriter, stream, isobmffContext)
   writeSinf(ioWriter, stream, isobmffContext)
   writeVideoTagCodecpar(ioWriter, stream, isobmffContext)
+  writeStaticHdr(ioWriter, stream)
 
   isobmffContext.boxsPositionInfo.push({
     pos,
@@ -430,6 +432,7 @@ function writeVideoTag(ioWriter: IOWriterSync, stream: AVStream, isobmffContext:
   }
 
   colr(ioWriter, stream, isobmffContext)
+  writeStaticHdr(ioWriter, stream)
   pasp(ioWriter, stream, isobmffContext)
 
   if (!isobmffContext.isom) {

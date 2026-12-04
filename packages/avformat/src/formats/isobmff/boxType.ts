@@ -108,6 +108,8 @@ export const enum BoxType {
   TFDT = 'tfdt',
   TRUN = 'trun',
   COLR = 'colr',
+  MDCV = 'mdcv',
+  CLLI = 'clli',
   PASP = 'pasp',
   BTRT = 'btrt',
   TEXT = 'text',
