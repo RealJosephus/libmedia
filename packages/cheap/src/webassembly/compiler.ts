@@ -3,6 +3,7 @@ import * as config from '../config'
 import { nearestPowerOf2 } from '@libmedia/common/math'
 import { is, object, concatTypeArray, browser, os, wasm } from '@libmedia/common'
 import { IOReader, IOError, IOWriter, BufferWriter } from '@libmedia/common/io'
+import { checkedWasmResponse } from './wasmResponse'
 
 export interface WebAssemblyResource {
   readonly tableSize: number
@@ -318,10 +319,10 @@ export default async function compile(source: WebAssemblySource, options: Compil
         referrerPolicy: 'no-referrer-when-downgrade'
       }
       if (is.func(WebAssembly.compileStreaming)) {
-        module = await WebAssembly.compileStreaming(fetch(source.source, params))
+        module = await WebAssembly.compileStreaming(fetch(source.source, params).then(checkedWasmResponse))
       }
       else {
-        const response = await fetch(source.source, params)
+        const response = checkedWasmResponse(await fetch(source.source, params))
         buffer = await response.arrayBuffer()
         module = await WebAssembly.compile(buffer)
       }
@@ -365,14 +366,8 @@ export default async function compile(source: WebAssemblySource, options: Compil
               signal: context.abortController?.signal
             }
 
-            const res = await fetch(source.source, params)
-            let reader: ReadableStreamDefaultReader<Uint8Array>
-            if (res.ok && (res.status >= 200 && res.status <= 299)) {
-              reader = res.body.getReader()
-            }
-            else {
-              controller.error(`Http code invalid, ${res.status} ${res.statusText}`)
-            }
+            const res = checkedWasmResponse(await fetch(source.source, params))
+            const reader = res.body.getReader()
 
             const buffers: Uint8Array[] = []
             context.ioReader.onFlush = async (buffer: Uint8Array) => {
