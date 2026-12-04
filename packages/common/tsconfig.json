@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "sourceMap": true,
+    "declaration": true,
+    "declarationMap": false,
+    "target": "esnext",
+    "esModuleInterop": true,
+    "strict": false,
+    "typeRoots": [
+      "./node_modules/@types",
+    ],
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "dom",
+      "ESNext"
+    ],
+    "allowJs": false
+  },
+  "include": [
+    "./src/**/*.ts"
+  ],
+  "exclude": [
+    "*.test.ts",
+    "__test__",
+    "/node_modules/**",
+    "**/dist"
+  ]
+}

@@ -1,6 +1,0 @@
-[submodule "packages/common"]
-	path = packages/common
-	url = https://github.com/zhaohappy/common.git
-[submodule "packages/cheap"]
-	path = packages/cheap
-	url = https://github.com/zhaohappy/cheap.git

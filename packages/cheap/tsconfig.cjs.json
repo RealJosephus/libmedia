@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist/cjs",
+    "declaration": false,
+    "moduleResolution": "node",
+    "module": "CommonJS"
+  },
+  "exclude": [
+    "*.test.ts",
+    "__test__",
+    "/node_modules/**",
+    "**/dist",
+    "**/transformer/**",
+    "**/polyfill/**"
+  ]
+}

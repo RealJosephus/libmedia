@@ -1,0 +1,14 @@
+{
+  "packages/common": {
+    "repository": "https://github.com/zhaohappy/common",
+    "commit": "38a4caa8cd866429861300075ad0c698b0f3d196",
+    "tree": "728fb19aa22fc7719802639eaebd6d0218791bfd",
+    "license": "MIT"
+  },
+  "packages/cheap": {
+    "repository": "https://github.com/zhaohappy/cheap",
+    "commit": "fbcc38aaf6edd2053c37519189c3c6a314e9fa18",
+    "tree": "d421bbecbfc7764a8ce3f30fdd257a53b33ba081",
+    "license": "MIT"
+  }
+}
