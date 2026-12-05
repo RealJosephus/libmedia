@@ -49,6 +49,8 @@ export interface ControllerObserver {
   onFirstVideoRenderedAfterUpdateCanvas: () => void
   onTimeUpdate: (pts: int64) => void
   onMSESeek: (time: number) => void
+  onMSEDemand: (enabled: boolean) => void
+  onMSEEviction: (time: number) => void
   onGetDecoderResource: (mediaType: AVMediaType, codecId: AVCodecID) => Promise<WebAssemblyResource | string | ArrayBuffer>
   isPictureInPicture: () => boolean
   isMediaStreamMode: () => boolean
@@ -127,6 +129,12 @@ export default class Controller {
 
     this.muxerControlIPCPort.on(NOTIFY, (request: RpcMessage) => {
       switch (request.method) {
+        case 'streaming':
+          this.observer.onMSEDemand(request.params.enabled)
+          break
+        case 'eviction':
+          this.observer.onMSEEviction(request.params.time)
+          break
         case 'seek':
           this.observer.onMSESeek(request.params.time)
           break

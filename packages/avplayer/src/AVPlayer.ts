@@ -4490,6 +4490,31 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       }, 500)
     }
   }
+
+  /** @hidden */
+  public onMSEDemand(enabled: boolean) {
+    AVPlayer.DemuxerThread?.setPrefetchEnabled(this.taskId, enabled)
+    if (this.subTaskId) AVPlayer.DemuxerThread?.setPrefetchEnabled(this.subTaskId, enabled)
+  }
+
+  /** @hidden */
+  public onMSEEviction(time: number) {
+    if (!this.useMSE || this.status !== AVPlayerStatus.PLAYED && this.status !== AVPlayerStatus.PAUSED) return
+    const element = this.video || this.audio
+    if (!element || Math.abs(element.currentTime - time) > 0.5) return
+    if (!this.isLive()) {
+      this.seek(BigInt(Math.round(element.currentTime * 1000))).catch(error => this.onError(error))
+    }
+    else {
+      const ranges = element.buffered
+      for (let i = 0; i < ranges.length; i++) {
+        if (ranges.start(i) > element.currentTime) {
+          element.currentTime = ranges.start(i)
+          break
+        }
+      }
+    }
+  }
   /**
    * @hidden
    */

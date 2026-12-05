@@ -58,3 +58,18 @@ test('enables managed playback without a remote alternative and restores the ele
   assert.equal(element.disableRemotePlayback, false)
   assert.equal(resolveObjectURL(url), undefined)
 })
+
+test('attaches and releases transferable worker handles without creating object URLs', t => {
+  const original = globalThis.MediaSourceHandle
+  globalThis.MediaSourceHandle = class {}
+  t.after(() => {
+    if (original === undefined) delete globalThis.MediaSourceHandle
+    else globalThis.MediaSourceHandle = original
+  })
+  const element = mediaElement(), handle = new MediaSourceHandle()
+  const detach = attachMediaSource(element, handle, false)
+  assert.equal(element.srcObject, handle)
+  assert.equal(element.src, '')
+  detach()
+  assert.equal(element.srcObject, null)
+})

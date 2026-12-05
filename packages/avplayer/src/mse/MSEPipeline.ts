@@ -127,6 +127,7 @@ import {
 import { type TaskOptions, Pipeline } from '@libmedia/avpipeline'
 
 import getMediaSource from '../function/getMediaSource'
+import { observeStreaming } from '../function/managedStreaming'
 import getMseVideoType from '../function/getMseVideoType'
 
 export interface MSETaskOptions extends TaskOptions {
@@ -183,6 +184,8 @@ interface MSEResource {
 
 type SelfTask = MSETaskOptions & {
   mediaSource: MediaSource
+  prefetchEnabled: boolean
+  releaseStreaming?: () => void
   controlIPCPort: IPCPort
   audio: MSEResource
   video: MSEResource
@@ -308,6 +311,37 @@ export default class MSEPipeline extends Pipeline {
     return firstIsKeyframe
   }
 
+  private bindMediaSource(task: SelfTask, startTimestamp: int64 = 0n) {
+    task.prefetchEnabled = true
+    const source = task.mediaSource
+    task.releaseStreaming = observeStreaming(source, () => {
+      for (const resource of [task.audio, task.video]) {
+        if (!resource) continue
+        resource.track.setSourceBuffer(this.createSourceBuffer(source, addressof(resource.oformatContext.streams[0].codecpar)))
+        resource.track.onBufferEvicted = removed => {
+          if (task.seeking) return
+          const position = task.currentTime + (task.pausing ? 0 : (getTimestamp() - task.currentTimeNTP) / 1000)
+          resource.loop?.resetInterval()
+          if (resource.track.getBufferedDuration(position) > 0) return
+          for (let i = 0; i < removed.length; i++) {
+            if (removed.start(i) <= position && position < removed.end(i)) {
+              task.controlIPCPort.notify('eviction', { time: position })
+              break
+            }
+          }
+        }
+      }
+    }, this.getSourceOpenHandler(task, startTimestamp), enabled => {
+      task.prefetchEnabled = enabled
+      task.controlIPCPort.notify('streaming', { enabled })
+      for (const resource of [task.audio, task.video]) {
+        if (!resource?.loop || resource.ended) continue
+        if (!enabled) resource.loop.stop()
+        else if (!task.seeking && !task.pausing) resource.loop.start()
+      }
+    })
+  }
+
   private getSourceOpenHandler(task: SelfTask, startTimestamp: int64 = 0n) {
     return async () => {
 
@@ -381,7 +415,6 @@ export default class MSEPipeline extends Pipeline {
 
       const promises = []
       if (task.audio) {
-        task.audio.track.setSourceBuffer(this.createSourceBuffer(task.mediaSource, addressof(task.audio.oformatContext.streams[0].codecpar)))
         if (!task.audio.enableRawMpeg) {
           mux.open(task.audio.oformatContext)
           mux.writeHeader(task.audio.oformatContext)
@@ -389,7 +422,6 @@ export default class MSEPipeline extends Pipeline {
         promises.push(this.startMux(task.audio, task, bigint.max(audioStartTimestamp, videoStartTimestamp)))
       }
       if (task.video) {
-        task.video.track.setSourceBuffer(this.createSourceBuffer(task.mediaSource, addressof(task.video.oformatContext.streams[0].codecpar)))
 
         if (!task.video.enableRawMpeg) {
           mux.open(task.video.oformatContext)
@@ -450,7 +482,7 @@ export default class MSEPipeline extends Pipeline {
       if (task.audio) {
         if (startAudioLoop) {
           this.createLoop(task.audio, task)
-          task.audio.loop.start()
+          if (task.prefetchEnabled && !task.pausing) task.audio.loop.start()
         }
         else {
           task.audio.track.end()
@@ -459,7 +491,7 @@ export default class MSEPipeline extends Pipeline {
       if (task.video) {
         if (startVideoLoop) {
           this.createLoop(task.video, task)
-          task.video.loop.start()
+          if (task.prefetchEnabled && !task.pausing) task.video.loop.start()
         }
         else {
           task.video.track.end()
@@ -978,6 +1010,7 @@ export default class MSEPipeline extends Pipeline {
   }
 
   private resetResource(resource: MSEResource, task: SelfTask) {
+    resource.track.destroy()
     resource.bufferQueue.flush()
     resource.oformatContext.oformat.destroy(resource.oformatContext)
     const oformat = this.createMuxer(addressof(resource.oformatContext.streams[0].codecpar), resource.ignoreEncryption)
@@ -1288,11 +1321,11 @@ export default class MSEPipeline extends Pipeline {
       if (!task.seeking) {
         if (task.audio) {
           task.audio.startTimestamp += static_cast<int64>(getTimestamp() - task.pauseTimestamp)
-          task.audio.loop.start()
+          if (task.prefetchEnabled && !task.audio.ended) task.audio.loop?.start()
         }
         if (task.video) {
           task.video.startTimestamp += static_cast<int64>(getTimestamp() - task.pauseTimestamp)
-          task.video.loop.start()
+          if (task.prefetchEnabled && !task.video.ended) task.video.loop?.start()
         }
       }
       if (task.fakePlayTimer) {
@@ -1563,7 +1596,7 @@ export default class MSEPipeline extends Pipeline {
             task.pauseTimestamp = getTimestamp()
           }
           else {
-            task.audio.loop.start()
+            if (task.prefetchEnabled) task.audio.loop.start()
           }
         }
       }
@@ -1598,7 +1631,7 @@ export default class MSEPipeline extends Pipeline {
             task.pauseTimestamp = getTimestamp()
           }
           else {
-            task.video.loop.start()
+            if (task.prefetchEnabled) task.video.loop.start()
           }
         }
       }
@@ -1688,6 +1721,7 @@ export default class MSEPipeline extends Pipeline {
   public async restart(taskId: string) {
     const task = this.tasks.get(taskId)
     if (task) {
+      task.releaseStreaming?.()
       if (task.audio) {
         this.resetResource(task.audio, task)
       }
@@ -1697,9 +1731,8 @@ export default class MSEPipeline extends Pipeline {
 
       const mediaSource = new (getMediaSource())()
 
-      mediaSource.onsourceopen = this.getSourceOpenHandler(task)
-
       task.mediaSource = mediaSource
+      this.bindMediaSource(task)
     }
   }
 
@@ -1811,6 +1844,7 @@ export default class MSEPipeline extends Pipeline {
     const task: SelfTask = {
       ...options,
       mediaSource,
+      prefetchEnabled: true,
       audio: null,
       video: null,
       playRate: 100n,
@@ -1830,7 +1864,7 @@ export default class MSEPipeline extends Pipeline {
     }
     this.tasks.set(options.taskId, task)
 
-    mediaSource.onsourceopen = this.getSourceOpenHandler(task, startTimestamp)
+    this.bindMediaSource(task, startTimestamp)
 
     controlIPCPort.on(NOTIFY, (message: RpcMessage) => {
       if (message.method === 'visibilitychange') {
@@ -1882,6 +1916,9 @@ export default class MSEPipeline extends Pipeline {
   public async unregisterTask(id: string): Promise<void> {
     const task = this.tasks.get(id)
     if (task) {
+      task.releaseStreaming?.()
+      task.audio?.track.destroy()
+      task.video?.track.destroy()
       if (task.audio) {
         if (task.audio.loop) {
           await task.audio.oformatContext.destroy()

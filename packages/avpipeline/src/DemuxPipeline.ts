@@ -149,6 +149,7 @@ type SelfTask = DemuxTaskOptions & {
   realFormat: AVFormat
 
   demuxEnded: boolean
+  prefetchSuspended?: boolean
   loop: LoopTask
 
   gopCounter: int32
@@ -957,6 +958,14 @@ export default class DemuxPipeline extends Pipeline {
     })
   }
 
+  public async setPrefetchEnabled(taskId: string, enabled: boolean) {
+    const task = this.tasks.get(taskId)
+    if (task) {
+      task.prefetchSuspended = !enabled
+      if (enabled && task.loop?.isStarted()) task.loop.resetInterval()
+    }
+  }
+
   public async startDemux(taskId: string, isLive: boolean, minQueueLength: int32) {
     const task = this.tasks.get(taskId)
     if (task) {
@@ -967,6 +976,10 @@ export default class DemuxPipeline extends Pipeline {
         task.loop.destroy()
       }
       task.loop = new LoopTask(async () => {
+        if (task.prefetchSuspended && !task.cacheRequests.size) {
+          task.loop.emptyTask()
+          return
+        }
         if (!isLive) {
           let canDo = false
           let isMaxQueue = false

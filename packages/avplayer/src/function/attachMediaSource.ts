@@ -13,7 +13,8 @@ export default function attachMediaSource(element: HTMLMediaElement, source: Med
   }
   if (managed) element.disableRemotePlayback = !hlsUrl
   if (typeof MediaSourceHandle === 'function' && source instanceof MediaSourceHandle) {
-    element.srcObject = source
+    const target: { srcObject: MediaProvider | MediaSourceHandle | null } = element
+    target.srcObject = source
   }
   else {
     objectUrl = URL.createObjectURL(source as MediaSource)

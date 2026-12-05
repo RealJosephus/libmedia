@@ -27,6 +27,7 @@ import {
   object,
   logger
 } from '@libmedia/common'
+import contiguousBufferedTime from './contiguousBufferedTime'
 
 enum Operator {
   ADD,
@@ -72,6 +73,11 @@ export default class Track {
   public onQuotaExceededError?: () => void
 
   public onEnded?: () => void
+  public onBufferEvicted?: (removed: TimeRanges) => void
+  private readonly bufferedChange = (event: Event) => {
+    const removed = (event as Event & { removedRanges: TimeRanges }).removedRanges
+    if (removed?.length) this.onBufferEvicted?.(removed)
+  }
 
   constructor(options: TrackOptions = {}) {
     this.options = object.extend({}, defaultTrackOptions, options)
@@ -85,10 +91,12 @@ export default class Track {
 
   public setSourceBuffer(sourceBuffer: SourceBuffer) {
     if (this.sourceBuffer) {
+      this.sourceBuffer.removeEventListener('bufferedchange', this.bufferedChange)
       this.sourceBuffer.onupdateend = null
       this.sourceBuffer.onerror = null
     }
     this.sourceBuffer = sourceBuffer
+    this.sourceBuffer.addEventListener('bufferedchange', this.bufferedChange)
     this.sourceBuffer.onupdateend = () => {
 
       if (this.paddingCallback) {
@@ -353,21 +361,7 @@ export default class Track {
   }
 
   public getBufferedDuration(currentTime: number) {
-    if (this.sourceBuffer && this.sourceBuffer.buffered.length) {
-      let duration = 0
-      try {
-        // firefox 上执行循环的过程中 this.sourceBuffer.buffered.length 会变化导致报错
-        // 这里我们使用 try catch 捕获一下
-        for (let i = 0; i < this.sourceBuffer.buffered.length; i++) {
-          const start = Math.max(currentTime, this.sourceBuffer.buffered.start(i))
-          const end = Math.max(currentTime, this.sourceBuffer.buffered.end(i))
-          duration += end - start
-        }
-      }
-      catch (error) {}
-      return duration
-    }
-    return 0
+    return this.sourceBuffer ? contiguousBufferedTime(this.sourceBuffer.buffered, currentTime) : 0
   }
 
   public getSourceBuffer() {
@@ -383,6 +377,9 @@ export default class Track {
   }
 
   public destroy() {
+    this.sourceBuffer?.removeEventListener('bufferedchange', this.bufferedChange)
+    this.onBufferEvicted = undefined
+    this.onEnded = undefined
     this.stop()
     this.operatorQueue = null
     if (this.sourceBuffer) {
