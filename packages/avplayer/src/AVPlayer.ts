@@ -164,6 +164,7 @@ import getMediaSource from './function/getMediaSource'
 import getMseVideoType from './function/getMseVideoType'
 import { selectInitialAudioTrack } from './function/selectInitialAudioTrack'
 import RenderedAudioClock from './function/RenderedAudioClock'
+import attachMediaSource from './function/attachMediaSource'
 import { WebAudioDecoder, WebVideoDecoder } from '@libmedia/avcodec'
 import { readWasmResponse, resolveDecoderResource } from './function/resolveDecoderResource'
 import JitterBufferController from './JitterBufferController'
@@ -357,6 +358,8 @@ export interface AVPlayerOptions {
 }
 
 export interface AVPlayerLoadOptions {
+  /** Receiver-playable HLS alternative for this particular input. */
+  nativeHlsUrl?: string
   /**
    * 源扩展名
    * 强制指定扩展名，对没有扩展名的 url 链接使用
@@ -665,6 +668,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   public subtitleTaskId: string
   private ext: string
   private source: string | File | CustomIOLoader
+  private nativeHlsUrl: string
+  private detachMediaSource: () => void
   private ioIPCPort: IPCPort
   private options: AVPlayerOptions
 
@@ -1215,18 +1220,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     this.fire(eventType.TIME, [timestamp])
 
     if (defined(ENABLE_MSE) && this.useMSE) {
-      if ((this.video || this.audio)?.src) {
-        URL.revokeObjectURL((this.video || this.audio).src)
-      }
+      this.detachMediaSource?.()
       await AVPlayer.MSEThread.restart(this.taskId)
       const mediaSource = await AVPlayer.MSEThread.getMediaSource(this.taskId)
       if (mediaSource) {
-        if (support.workerMSE && mediaSource instanceof MediaSourceHandle) {
-          (this.video || this.audio).srcObject = mediaSource
-        }
-        else {
-          (this.video || this.audio).src = URL.createObjectURL(mediaSource)
-        }
+        this.detachMediaSource = attachMediaSource(this.video || this.audio, mediaSource,
+          await AVPlayer.MSEThread.isManagedMediaSource(this.taskId), this.nativeHlsUrl)
         if (this.video) {
           this.video.currentTime = static_cast<double>(timestamp) / 1000
           this.video.playbackRate = this.playRate
@@ -1642,6 +1641,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     logger.info(`call load, taskId: ${this.taskId}`)
 
     this.status = AVPlayerStatus.LOADING
+    this.nativeHlsUrl = options.nativeHlsUrl
     this.fire(eventType.LOADING)
     if (is.boolean(options.isLive)) {
       this.isLive_ = options.isLive
@@ -2280,15 +2280,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       const mediaSource = await AVPlayer.MSEThread.getMediaSource(this.taskId)
 
       if (mediaSource) {
-        if (browser.safari && (await AVPlayer.MSEThread.isManagedMediaSource(this.taskId))) {
-          (this.video || this.audio).disableRemotePlayback = true
-        }
-        if (support.workerMSE && mediaSource instanceof MediaSourceHandle) {
-          (this.video || this.audio).srcObject = mediaSource
-        }
-        else {
-          (this.video || this.audio).src = URL.createObjectURL(mediaSource)
-        }
+        this.detachMediaSource = attachMediaSource(this.video || this.audio, mediaSource,
+          await AVPlayer.MSEThread.isManagedMediaSource(this.taskId), this.nativeHlsUrl)
         this.handleTimeupdate(this.video || this.audio)
       }
       // 没有音频设置 mute
@@ -3325,9 +3318,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       await this.drmSession.close()
       this.drmSession = null
     }
-    if ((this.video || this.audio)?.src) {
-      URL.revokeObjectURL((this.video || this.audio).src)
-    }
+    this.detachMediaSource?.()
+    this.detachMediaSource = null
     if (!this.isMediaStreamMode()) {
       const container = this.options.container as HTMLDivElement
       if (this.video) {
@@ -4755,11 +4747,13 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         return AVPlayer.MSEThreadReady
       }
       return AVPlayer.MSEThreadReady = new Promise(async (resolve) => {
-        if (cheapConfig.USE_THREADS || !support.worker || !enableWorker || !support.workerMSE || !defined(ENABLE_WORKER_PROXY)) {
+        // A managed source needs an object URL in the element's source list alongside its HLS alternative.
+        const workerMSE = support.workerMSE && typeof ManagedMediaSource !== 'function'
+        if (cheapConfig.USE_THREADS || !support.worker || !enableWorker || !workerMSE || !defined(ENABLE_WORKER_PROXY)) {
           const MSEPipeline = (await import('./mse/MSEPipeline')).default
           AVPlayer.MSEThread = await createThreadFromClass(MSEPipeline, {
             name: 'MSEThread',
-            disableWorker: !support.workerMSE
+            disableWorker: !workerMSE || !enableWorker
           }).run()
           AVPlayer.MSEThread.setLogLevel(AVPlayer.level)
         }

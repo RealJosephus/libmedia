@@ -24,11 +24,11 @@
  */
 
 export default function getMediaSource() {
-  if (typeof MediaSource === 'function') {
-    return MediaSource
-  }
-  else if (typeof ManagedMediaSource === 'function') {
+  if (typeof ManagedMediaSource === 'function') {
     return ManagedMediaSource
+  }
+  else if (typeof MediaSource === 'function') {
+    return MediaSource
   }
   else {
     throw new Error('not support mse')
