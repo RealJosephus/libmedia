@@ -25,6 +25,7 @@
 
 import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
+import firstUnexpiredCue from './subtitleSeek'
 
 import { memcpyFromUint8Array } from '@libmedia/cheap'
 
@@ -318,32 +319,8 @@ export default class IWebVttFormat extends IFormat {
       this.index = 0
       return 0n
     }
-    if (timestamp <= 0n) {
-      this.index = 0
-      return 0n
-    }
-    const index = array.binarySearch(this.queue, (item) => {
-      if (item.startTs > timestamp) {
-        return -1
-      }
-      return 1
-    })
-    if (index >= 0) {
-      logger.debug(`seek in cues, found index: ${index}, pts: ${this.queue[index].startTs}, pos: ${this.queue[index].pos}`)
-      this.index = Math.max(index - 1, 0)
-      while (this.index > 0) {
-        if (this.queue[this.index - 1].startTs === this.queue[this.index].startTs
-          || this.queue[this.index - 1].endTs > timestamp
-        ) {
-          this.index--
-        }
-        else {
-          break
-        }
-      }
-      return 0n
-    }
-    return static_cast<int64>(errorType.DATA_INVALID)
+    this.index = firstUnexpiredCue(this.queue, timestamp, cue => cue.endTs)
+    return 0n
   }
 
   public getAnalyzeStreamsCount(): number {

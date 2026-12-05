@@ -724,6 +724,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private subtitleRender: SubtitleRender
 
   private externalSubtitleTasks: ExternalSubtitleTask[]
+  private subtitleUpdate: Promise<void> = Promise.resolve()
+  private subtitleUpdateId = 0
 
   private changingStreamPending: {
     pending: PromisePending
@@ -3667,22 +3669,35 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @param enable 
    */
   public setSubtitleEnable(enable: boolean) {
+    const request = ++this.subtitleUpdateId
     if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender && this.selectedSubtitleStream) {
+      const render = this.subtitleRender
+      const stream = this.selectedSubtitleStream
+      render.stop()
       if (enable) {
-        const externalTask = this.externalSubtitleTasks.find((task) => {
-          return task.streamId === this.selectedSubtitleStream.id
+        const current = () => this.subtitleUpdateId === request && this.subtitleRender === render
+          && this.selectedSubtitleStream === stream && this.status !== AVPlayerStatus.DESTROYING && this.status !== AVPlayerStatus.DESTROYED
+        const update = this.subtitleUpdate.then(async () => {
+          if (!current()) return
+          const external = this.externalSubtitleTasks.find(task => task.streamId === stream.id)
+          if (external) {
+            const time = this.currentTime - render.getDelay()
+            await AVPlayer.DemuxerThread.seek(external.taskId, time < 0n ? 0n : time, AVSeekFlags.FRAME)
+          }
+          else {
+            // Embedded cues share the media demuxer and may already have been consumed.
+            await this.seek(this.currentTime)
+          }
+          if (current()) {
+            render.reset()
+            render.start()
+          }
         })
-        if (externalTask) {
-          const subtitleTime = this.currentTime - this.subtitleRender.getDelay()
-          AVPlayer.DemuxerThread.seek(externalTask.taskId, subtitleTime, AVSeekFlags.FRAME)
-        }
-        this.subtitleRender.reset()
-        this.subtitleRender.start()
-      }
-      else {
-        this.subtitleRender.stop()
+        this.subtitleUpdate = update.catch(() => {})
+        return update
       }
     }
+    return Promise.resolve()
   }
 
   /**

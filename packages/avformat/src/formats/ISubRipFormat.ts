@@ -25,6 +25,7 @@
 
 import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
+import firstUnexpiredCue from './subtitleSeek'
 
 import { memcpyFromUint8Array } from '@libmedia/cheap'
 
@@ -208,14 +209,7 @@ export default class IWebVttFormat extends IFormat {
     if (flags & AVSeekFlags.BYTE) {
       return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)
     }
-    if (timestamp <= 0n) {
-      this.index = 0
-      return 0n
-    }
-    // Cues are ordered by start time and can overlap. Resume at the first cue
-    // that has not expired, or at EOF when every cue has ended.
-    const index = this.queue.findIndex((cue) => cue.endTs > timestamp)
-    this.index = index < 0 ? this.queue.length : index
+    this.index = firstUnexpiredCue(this.queue, timestamp, cue => cue.endTs)
     return 0n
   }
 

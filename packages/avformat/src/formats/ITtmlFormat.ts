@@ -25,6 +25,7 @@
 
 import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
+import firstUnexpiredCue from './subtitleSeek'
 
 import { memcpyFromUint8Array } from '@libmedia/cheap'
 
@@ -45,11 +46,7 @@ import {
   ttml
 } from '@libmedia/avutil/internal'
 
-import {
-  array,
-  logger,
-  text
-} from '@libmedia/common'
+import { text } from '@libmedia/common'
 
 import {
   IOError
@@ -144,32 +141,8 @@ export default class ITtmlFormat extends IFormat {
     if (flags & AVSeekFlags.BYTE) {
       return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)
     }
-    if (timestamp <= 0n) {
-      this.index = 0
-      return 0n
-    }
-    const index = array.binarySearch(this.queue, (item) => {
-      if (item.pts > timestamp) {
-        return -1
-      }
-      return 1
-    })
-    if (index >= 0) {
-      logger.debug(`seek in cues, found index: ${index}, pts: ${this.queue[index].pts}`)
-      this.index = Math.max(index - 1, 0)
-      while (this.index > 0) {
-        if (this.queue[this.index - 1].pts === this.queue[this.index].pts
-          || (this.queue[this.index - 1].pts + this.queue[this.index - 1].duration) > timestamp
-        ) {
-          this.index--
-        }
-        else {
-          break
-        }
-      }
-      return 0n
-    }
-    return static_cast<int64>(errorType.DATA_INVALID)
+    this.index = firstUnexpiredCue(this.queue, timestamp, cue => cue.pts + cue.duration)
+    return 0n
   }
 
   public getAnalyzeStreamsCount(): number {
