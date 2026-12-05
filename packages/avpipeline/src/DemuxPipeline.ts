@@ -111,6 +111,7 @@ import type { IH264FormatOptions } from '@libmedia/avformat/IH264Format'
 import type { IHevcFormatOptions } from '@libmedia/avformat/IHevcFormat'
 import type { IVvcFormatOptions } from '@libmedia/avformat/IVvcFormat'
 import type { IAviFormatOptions } from '@libmedia/avformat/IAviFormat'
+import type { IMatroskaFormatOptions } from '@libmedia/avformat/IMatroskaFormat'
 
 import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
@@ -432,7 +433,7 @@ export default class DemuxPipeline extends Pipeline {
         case AVFormat.MATROSKA:
         case AVFormat.WEBM:
           if (defined(ENABLE_DEMUXER_MATROSKA)) {
-            iformat = new (((await import('@libmedia/avformat/IMatroskaFormat')).default))
+            iformat = new ((await import('@libmedia/avformat/IMatroskaFormat')).default)(task.formatOptions as IMatroskaFormatOptions)
           }
           else {
             logger.error('matroska format not support, maybe you can rebuild avmedia')

@@ -25,6 +25,7 @@
 
 import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
+import { isFontAttachment, restoreNonFontAttachments } from './matroska/attachmentData'
 import { EBMLId, MATROSKABlockAddIdType, MATROSKALacingMode, MATROSKATrackEncodingComp, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
 import type { Additions, ClusterIndex, MatroskaContext, TrackEntry } from './matroska/type'
 import { EbmlSyntaxAttachments, EbmlSyntaxBlockGroup, EbmlSyntaxChapters, EbmlSyntaxCluster, EbmlSyntaxCues, EbmlSyntaxHeadSeek,
@@ -117,6 +118,10 @@ function int642HHColonDDColonSSDotMill(time: int64) {
   return string.format('%s:%02d:%02d.%02d', hours, mins, secs, ms)
 }
 
+export interface IMatroskaFormatOptions {
+  deferFontAttachments?: boolean
+}
+
 export default class IMatroskaFormat extends IFormat {
 
   public type: AVFormat = AVFormat.MATROSKA
@@ -125,7 +130,7 @@ export default class IMatroskaFormat extends IFormat {
 
   private blockReader: BufferReader
 
-  constructor() {
+  constructor(private options: IMatroskaFormatOptions = {}) {
     super()
   }
 
@@ -135,6 +140,7 @@ export default class IMatroskaFormat extends IFormat {
     }
     const context: MatroskaContext = {
       isLive: true,
+      deferFontAttachments: !!this.options.deferFontAttachments && !!(formatContext.ioReader.flags & IOFlags.SEEKABLE),
       firstCluster: -1n,
       segmentStart: -1n,
       header: {
@@ -511,7 +517,11 @@ export default class IMatroskaFormat extends IFormat {
         if (attachment.description) {
           stream.metadata[AVStreamMetadataKey.DESCRIPTION] = attachment.description
         }
-        if (attachment.data) {
+        if (attachment.data && isFontAttachment(attachment)) {
+          stream.metadata.attachmentOffset = attachment.data.pos.toString()
+          stream.metadata.attachmentLength = attachment.data.size.toString()
+        }
+        if (attachment.data?.data) {
           if (MkvImageMime2CodecId[attachment.mime]) {
             stream.codecpar.codecId = MkvImageMime2CodecId[attachment.mime]
             stream.codecpar.codecType = AVMediaType.AVMEDIA_TYPE_VIDEO
@@ -698,6 +708,9 @@ export default class IMatroskaFormat extends IFormat {
       }
       else if (id === EBMLId.ATTACHMENTS) {
         this.context.attachments = await parseEbmlSyntax(formatContext, length, EbmlSyntaxAttachments)
+        if (this.context.deferFontAttachments) {
+          await restoreNonFontAttachments(formatContext.ioReader, this.context.attachments.entry ?? [])
+        }
       }
       else if (id === EBMLId.TRACKS) {
         hasTracks = true

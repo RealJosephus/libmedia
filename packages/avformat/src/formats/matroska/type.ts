@@ -316,6 +316,7 @@ export interface ElePositionInfo {
 
 export interface MatroskaContext {
   isLive: boolean
+  deferFontAttachments: boolean
   firstCluster: int64
   header: Header
   segmentStart: int64

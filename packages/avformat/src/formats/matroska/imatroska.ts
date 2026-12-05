@@ -34,10 +34,9 @@ import type { Addition, Additions, Attachment, Attachments, AudioTrack,
 } from './type'
 
 import { logger, is, array } from '@libmedia/common'
-import { errorType } from '@libmedia/avutil'
+import { errorType, IOFlags } from '@libmedia/avutil'
+import { readAttachmentData } from './attachmentData'
 import type { BytesReader, BytesReaderSync } from '@libmedia/common/io'
-
-const MAX_ATTACHMENT_READ_SIZE = static_cast<int64>(20 * 1024 * 1024)
 
 interface EbmlSyntax<T> {
   type: EbmlType
@@ -1017,10 +1016,16 @@ export async function parseEbmlSyntax<T extends Record<string, any>>(
           value = !!(await readUint(formatContext, length))
           break
         case EbmlType.BUFFER:
+          if (id === EBMLId.FILE_DATA) {
+            value = await readAttachmentData(formatContext.ioReader, length,
+              !!(formatContext.ioReader.flags & IOFlags.SEEKABLE), (formatContext.privateData as MatroskaContext).deferFontAttachments)
+            break
+          }
+          if (length >= 20n * 1024n * 1024n) throw new RangeError('Matroska binary element exceeds the demuxer buffer limit')
           value = {
             pos: formatContext.ioReader.getPos(),
             size: length,
-            data: (length < MAX_ATTACHMENT_READ_SIZE) ? await formatContext.ioReader.readBuffer(static_cast<int32>(length)) : null
+            data: await formatContext.ioReader.readBuffer(static_cast<int32>(length))
           }
           break
         case EbmlType.OBJECT: {
