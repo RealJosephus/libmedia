@@ -23,6 +23,7 @@
  *
  */
 
+import endWhenDrained from './endWhenDrained'
 import {
   errorType,
   type AVPacketPool,
@@ -450,6 +451,7 @@ export default class MSEPipeline extends Pipeline {
         }
         else {
           task.audio.packetEnded = true
+          task.audio.backPacket = nullptr
         }
         if (!task.audio.enableRawMpeg) {
           task.audio.oformatContext.ioWriter.flush()
@@ -472,6 +474,7 @@ export default class MSEPipeline extends Pipeline {
         }
         else {
           task.video.packetEnded = true
+          task.video.backPacket = nullptr
         }
         if (!task.video.enableRawMpeg) {
           task.video.oformatContext.ioWriter.flush()
@@ -480,21 +483,21 @@ export default class MSEPipeline extends Pipeline {
       }
 
       if (task.audio) {
+        this.createLoop(task.audio, task)
         if (startAudioLoop) {
-          this.createLoop(task.audio, task)
           if (task.prefetchEnabled && !task.pausing) task.audio.loop.start()
         }
         else {
-          task.audio.track.end()
+          this.finishResource(task.audio)
         }
       }
       if (task.video) {
+        this.createLoop(task.video, task)
         if (startVideoLoop) {
-          this.createLoop(task.video, task)
           if (task.prefetchEnabled && !task.pausing) task.video.loop.start()
         }
         else {
-          task.video.track.end()
+          this.finishResource(task.video)
         }
       }
 
@@ -813,6 +816,10 @@ export default class MSEPipeline extends Pipeline {
     const now = getTimestamp()
 
     this.pullAVPacket(resource, task).then((packet) => {
+      if (resource.seekSync) {
+        resource.seekSync()
+        resource.seekSync = null
+      }
       if (packet < 0) {
         resource.packetEnded = true
         resource.frontPacket = nullptr
@@ -828,16 +835,25 @@ export default class MSEPipeline extends Pipeline {
       resource.frontPacket = packet
       resource.frontBuffered = true
 
-      if (resource.seekSync) {
-        resource.seekSync()
-        resource.seekSync = null
-      }
-
       if (!resource.backPacket) {
         this.swap(resource, task)
       }
     })
     return true
+  }
+
+  private finishResource(resource: MSEResource) {
+    if (resource.ended) return
+    resource.ended = true
+    resource.loop?.stop()
+    if (!resource.enableRawMpeg) {
+      mux.writeTrailer(resource.oformatContext)
+      mux.flush(resource.oformatContext)
+    }
+    if (resource.bufferQueue.size) {
+      resource.track.addBuffer(resource.bufferQueue.flush())
+    }
+    resource.track.end()
   }
 
   private createLoop(resource: MSEResource, task: SelfTask) {
@@ -853,17 +869,7 @@ export default class MSEPipeline extends Pipeline {
 
       if (!resource.backPacket) {
         if (resource.packetEnded && !resource.frontPacket) {
-          resource.ended = true
-          resource.loop.stop()
-
-          if (!resource.enableRawMpeg) {
-            mux.writeTrailer(resource.oformatContext)
-            mux.flush(resource.oformatContext)
-          }
-          if (resource.bufferQueue.size) {
-            resource.track.addBuffer(resource.bufferQueue.flush())
-          }
-          resource.track.end()
+          this.finishResource(resource)
         }
         else {
           resource.loop.emptyTask()
@@ -932,18 +938,7 @@ export default class MSEPipeline extends Pipeline {
         }
 
         if (resource.packetEnded && !resource.frontPacket) {
-          resource.ended = true
-          resource.loop.stop()
-
-          if (!resource.enableRawMpeg) {
-            mux.writeTrailer(resource.oformatContext)
-            mux.flush(resource.oformatContext)
-          }
-
-          if (resource.bufferQueue.size) {
-            resource.track.addBuffer(resource.bufferQueue.flush())
-          }
-          resource.track.end()
+          this.finishResource(resource)
           return
         }
 
@@ -1021,8 +1016,7 @@ export default class MSEPipeline extends Pipeline {
       resource.startTimestamp -= 100n
     }
     track.onEnded = () => {
-      if ((!task.audio || task.audio.ended) && (!task.video || task.video.ended)) {
-        task.mediaSource.endOfStream()
+      if (endWhenDrained(task.mediaSource, task.audio, task.video)) {
         logger.info(`muxer ended, taskId: ${task.taskId}`)
       }
     }
@@ -1161,8 +1155,7 @@ export default class MSEPipeline extends Pipeline {
         resource.startTimestamp -= 100n
       }
       track.onEnded = () => {
-        if ((!task.audio || task.audio.ended) && (!task.video || task.video.ended)) {
-          task.mediaSource.endOfStream()
+        if (endWhenDrained(task.mediaSource, task.audio, task.video)) {
           logger.info(`muxer ended, taskId: ${task.taskId}`)
         }
       }
@@ -1344,14 +1337,14 @@ export default class MSEPipeline extends Pipeline {
       // 当前正在 pull frontFrame，等待其结束
       const promise = []
       if (task.audio) {
-        if (!task.audio.ended && !task.audio.frontBuffered) {
+        if (!task.audio.packetEnded && !task.audio.frontBuffered) {
           promise.push(new Promise<void>((resolve) => {
             task.audio.seekSync = resolve
           }))
         }
       }
       if (task.video) {
-        if (!task.video.ended && !task.video.frontBuffered) {
+        if (!task.video.packetEnded && !task.video.frontBuffered) {
           promise.push(new Promise<void>((resolve) => {
             task.video.seekSync = resolve
           }))
@@ -1380,6 +1373,8 @@ export default class MSEPipeline extends Pipeline {
         }
 
         task.audio.track.reset()
+        task.audio.ended = false
+        task.audio.frontBuffered = false
         task.audio.packetEnded = false
         task.audio.timestampOffsetUpdated = false
 
@@ -1420,6 +1415,8 @@ export default class MSEPipeline extends Pipeline {
         }
 
         task.video.track.reset()
+        task.video.ended = false
+        task.video.frontBuffered = false
         task.video.packetEnded = false
         task.video.timestampOffsetUpdated = false
 
@@ -1478,17 +1475,15 @@ export default class MSEPipeline extends Pipeline {
 
       const realTimestamp = bigint.max(audioRealTimestamp, videoRealTimestamp)
 
-      // 缓存一定的 buffer
-      while (true) {
+      // Refill each active track from the new position. Their end timestamps can differ.
+      while ((task.audio && !task.audio.packetEnded) || (task.video && !task.video.packetEnded)) {
         if (task.audio && !task.audio.packetEnded) {
           task.audio.backPacket = await this.pullAVPacket(task.audio, task)
           if (task.audio.backPacket < 0) {
             task.audio.packetEnded = true
             task.audio.backPacket = nullptr
 
-            if (!task.video || task.video.packetEnded) {
-              break
-            }
+            continue
           }
           if (audioRealTimestamp < 0n) {
             audioRealTimestamp = avRescaleQ2(task.audio.backPacket.pts, addressof(task.audio.backPacket.timeBase), AV_MILLI_TIME_BASE_Q)
@@ -1518,9 +1513,7 @@ export default class MSEPipeline extends Pipeline {
             task.video.packetEnded = true
             task.video.backPacket = nullptr
 
-            if (!task.audio || task.audio.packetEnded) {
-              break
-            }
+            continue
           }
           if (avRescaleQ2(task.video.backPacket.pts, addressof(task.video.backPacket.timeBase), AV_MILLI_TIME_BASE_Q)
             < realTimestamp + task.cacheDuration
@@ -1654,6 +1647,9 @@ export default class MSEPipeline extends Pipeline {
           }
         })
       ])
+
+      if (task.audio?.packetEnded && !task.audio.backPacket) this.finishResource(task.audio)
+      if (task.video?.packetEnded && !task.video.backPacket) this.finishResource(task.video)
 
       let min = 0
       let max = 0

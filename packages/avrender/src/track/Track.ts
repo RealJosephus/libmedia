@@ -295,6 +295,10 @@ export default class Track {
     }
   }
 
+  public hasEnded() {
+    return this.ending && !this.updating && !this.operatorQueue.length
+  }
+
   public stop() {
     if (this.sourceBuffer) {
       try {
