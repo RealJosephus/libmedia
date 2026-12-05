@@ -56,4 +56,7 @@ export default interface Allocator {
   sizeof(address: int32): size
 
   getBuffer(): ArrayBufferLike
+
+  /** Committed bytes unavailable for new allocations, including block headers. May be busy on another thread. */
+  getUsedBytes?(): number | undefined
 }

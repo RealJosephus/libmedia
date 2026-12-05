@@ -5,7 +5,7 @@
  */
 
 import type Allocator from './Allocator'
-import { lock, unlock } from '../thread/mutex'
+import { lock, tryLock, unlock } from '../thread/mutex'
 import { heapMutex } from '../staticData'
 
 import {
@@ -412,6 +412,24 @@ export default class AllocatorJS implements Allocator {
   public inspect(): InspectionResult {
     this.checkBuffer()
     return inspect(this.int32Array, this.heapOffset)
+  }
+
+  public getUsedBytes(): number | undefined {
+    if (this.shared && tryLock(heapMutex)) return undefined
+    try {
+      this.checkBuffer()
+      let used = this.heapOffset + this.heapLength
+      let block = this.int32Array[HEADER_OFFSET_IN_QUADS + NEXT_OFFSET_IN_QUADS]
+      while (block !== HEADER_OFFSET_IN_QUADS) {
+        if (!(block >= FIRST_BLOCK_OFFSET_IN_QUADS && block < this.int32Array.length)) return undefined
+        used -= quadsToBytes(this.int32Array[block - 1])
+        block = this.int32Array[block + NEXT_OFFSET_IN_QUADS]
+      }
+      return used
+    }
+    finally {
+      if (this.shared) unlock(heapMutex)
+    }
   }
 
   private findFreeBlock(int32Array: Int32Array, minimumSize: int32): int32 {

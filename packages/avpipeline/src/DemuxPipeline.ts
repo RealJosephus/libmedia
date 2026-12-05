@@ -63,6 +63,7 @@ import {
   type WebAssemblyResource,
   type Mutex,
   type List,
+  Memory,
   SafeUint8Array,
   mapUint8Array,
   memcpy,
@@ -113,6 +114,8 @@ import type { IAviFormatOptions } from '@libmedia/avformat/IAviFormat'
 
 import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
+import PrefetchBudget from './PrefetchBudget'
+import { Allocator } from '@libmedia/cheap/internal'
 
 import type { Data } from '@libmedia/common'
 
@@ -975,8 +978,26 @@ export default class DemuxPipeline extends Pipeline {
       if (task.loop) {
         task.loop.destroy()
       }
+      const maximum = cheapConfig.HEAP_MAXIMUM * 65536
+      const budget = new PrefetchBudget(maximum)
+      const readHeap = () => Memory.buffer.byteLength < maximum * 0.65 ? 0 : Allocator.getUsedBytes?.()
+      const readPackets = () => {
+        let bytes = 0
+        for (const queues of [task.cacheAVPackets, task.pendingAVPackets]) {
+          for (const packets of queues.values()) {
+            for (const packet of packets) {
+              if (packet <= 0) continue
+              bytes += packet.size
+              for (let i = 0; i < packet.sideDataElems; i++) bytes += Number(packet.sideData[i].size)
+            }
+          }
+        }
+        return bytes
+      }
+      const prefetchBlocked = () => (!task.cacheRequests.size && task.prefetchSuspended)
+        || budget.shouldWait(Date.now(), task.cacheRequests.size > 0, readHeap, readPackets)
       task.loop = new LoopTask(async () => {
-        if (task.prefetchSuspended && !task.cacheRequests.size) {
+        if (prefetchBlocked()) {
           task.loop.emptyTask()
           return
         }
@@ -1021,7 +1042,7 @@ export default class DemuxPipeline extends Pipeline {
               done = true
             }
           })
-          if (!done) {
+          if (!done && !prefetchBlocked()) {
             const ret = await this.doDemux(task, minQueueLength)
             if (ret) {
               task.demuxEnded = true
