@@ -24,6 +24,7 @@
  */
 
 import endWhenDrained from './endWhenDrained'
+import MsePacketPort from './MsePacketPort'
 import {
   errorType,
   type AVPacketPool,
@@ -158,7 +159,8 @@ interface MSEResource {
   bufferQueue: SeekableWriteBuffer
   track: Track
   streamIndex: int32
-  pullIPC: IPCPort
+  pullIPC: MsePacketPort<pointer<AVPacketRef> | AVPacketSerialize>
+  pendingPull?: Promise<void>
   loop: LoopTask
 
   startTimestamp: int64
@@ -187,6 +189,8 @@ type SelfTask = MSETaskOptions & {
   mediaSource: MediaSource
   prefetchEnabled: boolean
   releaseStreaming?: () => void
+  opening?: Promise<void>
+  stopping?: boolean
   controlIPCPort: IPCPort
   audio: MSEResource
   video: MSEResource
@@ -315,6 +319,7 @@ export default class MSEPipeline extends Pipeline {
   private bindMediaSource(task: SelfTask, startTimestamp: int64 = 0n) {
     task.prefetchEnabled = true
     const source = task.mediaSource
+    const start = this.getSourceOpenHandler(task, startTimestamp)
     task.releaseStreaming = observeStreaming(source, () => {
       for (const resource of [task.audio, task.video]) {
         if (!resource) continue
@@ -332,7 +337,7 @@ export default class MSEPipeline extends Pipeline {
           }
         }
       }
-    }, this.getSourceOpenHandler(task, startTimestamp), enabled => {
+    }, () => { task.opening = start() }, enabled => {
       task.prefetchEnabled = enabled
       task.controlIPCPort.notify('streaming', { enabled })
       for (const resource of [task.audio, task.video]) {
@@ -347,6 +352,7 @@ export default class MSEPipeline extends Pipeline {
     return async () => {
 
       await this.syncToKeyframe(task)
+      if (task.stopping) return
 
       let audioStartTimestamp = startTimestamp
       let videoStartTimestamp = startTimestamp
@@ -432,6 +438,7 @@ export default class MSEPipeline extends Pipeline {
       }
 
       await Promise.all(promises)
+      if (task.stopping) return
 
       let startAudioLoop = false
       let startVideoLoop = false
@@ -482,6 +489,7 @@ export default class MSEPipeline extends Pipeline {
         task.video.track.addBuffer(task.video.bufferQueue.flush())
       }
 
+      if (task.stopping) return
       if (task.audio) {
         this.createLoop(task.audio, task)
         if (startAudioLoop) {
@@ -503,6 +511,7 @@ export default class MSEPipeline extends Pipeline {
 
       // 等待一定的缓冲
       await new Sleep(0.1)
+      if (task.stopping) return
 
       let min = 0
 
@@ -631,8 +640,8 @@ export default class MSEPipeline extends Pipeline {
     }
   }
 
-  private async pullAVPacketInternal(task: SelfTask, leftIPCPort: IPCPort) {
-    const result = await leftIPCPort.request<pointer<AVPacketRef> | AVPacketSerialize>('pull')
+  private async pullAVPacketInternal(task: SelfTask, port: MSEResource['pullIPC']) {
+    const result = await port.read()
     if (is.number(result) || isPointer(result)) {
       return result as pointer<AVPacketRef>
     }
@@ -815,10 +824,14 @@ export default class MSEPipeline extends Pipeline {
 
     const now = getTimestamp()
 
-    this.pullAVPacket(resource, task).then((packet) => {
+    resource.pendingPull = this.pullAVPacket(resource, task).then((packet) => {
       if (resource.seekSync) {
         resource.seekSync()
         resource.seekSync = null
+      }
+      if (task.stopping) {
+        if (packet > 0) task.avpacketPool.release(packet)
+        return
       }
       if (packet < 0) {
         resource.packetEnded = true
@@ -1125,7 +1138,7 @@ export default class MSEPipeline extends Pipeline {
         track,
         bufferQueue,
         streamIndex,
-        pullIPC: new IPCPort(pullIPCPort),
+        pullIPC: new MsePacketPort<pointer<AVPacketRef> | AVPacketSerialize>(new IPCPort(pullIPCPort), IOError.END as pointer<AVPacketRef>),
         loop: null,
         frontPacket: nullptr,
         backPacket: nullptr,
@@ -1353,6 +1366,7 @@ export default class MSEPipeline extends Pipeline {
 
       await Promise.all(promise)
 
+      if (task.stopping) return
       task.seeking = true
 
       task.audio?.loop.stop()
@@ -1912,44 +1926,23 @@ export default class MSEPipeline extends Pipeline {
   public async unregisterTask(id: string): Promise<void> {
     const task = this.tasks.get(id)
     if (task) {
+      task.stopping = true
       task.releaseStreaming?.()
-      task.audio?.track.destroy()
-      task.video?.track.destroy()
-      if (task.audio) {
-        if (task.audio.loop) {
-          await task.audio.oformatContext.destroy()
-          task.audio.loop.destroy()
+      task.fakePlayTimer?.destroy()
+      const resources = [task.audio, task.video].filter(Boolean)
+      for (const resource of resources) resource.loop?.stop()
+      await Promise.all(resources.map(resource => resource.pullIPC.stop()))
+      await task.opening
+      await Promise.all(resources.map(resource => resource.pendingPull))
+      for (const resource of resources) {
+        resource.loop?.destroy()
+        resource.track.destroy()
+        resource.pullIPC.destroy()
+        for (const packet of [resource.frontPacket, resource.backPacket, ...resource.pullQueue.queue]) {
+          if (packet > 0) task.avpacketPool.release(packet)
         }
-        if (task.audio.pullIPC) {
-          task.audio.pullIPC.destroy()
-        }
-        if (task.audio.pullQueue.queue.length) {
-          task.audio.pullQueue.queue.forEach((avpacket) => {
-            task.avpacketPool.release(avpacket)
-          })
-          task.audio.pullQueue.queue.length = 0
-        }
-        if (task.audio.codecpar) {
-          freeCodecParameters(task.audio.codecpar)
-        }
-      }
-      if (task.video) {
-        if (task.video.loop) {
-          await task.video.oformatContext.destroy()
-          task.video.loop.destroy()
-        }
-        if (task.video.pullIPC) {
-          task.video.pullIPC.destroy()
-        }
-        if (task.video.pullQueue.queue.length) {
-          task.video.pullQueue.queue.forEach((avpacket) => {
-            task.avpacketPool.release(avpacket)
-          })
-          task.video.pullQueue.queue.length = 0
-        }
-        if (task.video.codecpar) {
-          freeCodecParameters(task.video.codecpar)
-        }
+        await resource.oformatContext.destroy()
+        freeCodecParameters(resource.codecpar)
       }
       if (task.controlIPCPort) {
         task.controlIPCPort.destroy()
