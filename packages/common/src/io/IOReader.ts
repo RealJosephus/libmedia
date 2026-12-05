@@ -607,22 +607,25 @@ export default class IOReader implements BytesReader {
 
       if (!got) {
         str += await this.readString(this.remainingLength())
-        await this.flush()
+        try {
+          await this.flush()
+        }
+        catch (error) {
+          if (this.error === IOError.END && str.length) return str
+          throw error
+        }
       }
       else {
         break
       }
     }
 
-    let next = await this.peekUint8()
-    if (next === 0x0a || next === 0x0d) {
-      this.pointer++
-      if (next === 0x0d) {
-        next = await this.peekUint8()
-        // \r\n
-        if (next === 0x0a) {
-          this.pointer++
-        }
+    if (await this.readUint8() === 0x0d) {
+      try {
+        if (await this.peekUint8() === 0x0a) await this.readUint8()
+      }
+      catch (error) {
+        if (this.error !== IOError.END) throw error
       }
     }
 

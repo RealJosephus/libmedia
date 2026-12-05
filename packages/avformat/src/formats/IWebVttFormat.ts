@@ -59,6 +59,7 @@ import {
 import {
   IOError
 } from '@libmedia/common/io'
+import readBlock from './webvtt/readBlock'
 
 export default class IWebVttFormat extends IFormat {
 
@@ -85,16 +86,10 @@ export default class IWebVttFormat extends IFormat {
   }
 
   private async readChunk(formatContext: AVIFormatContext) {
-    let chunk = ''
-    const pos = formatContext.ioReader.getPos()
-    while (true) {
-      const line = await formatContext.ioReader.readLine()
-      if (line === '' || line === 'WEBVTT') {
-        break
-      }
-      chunk += line + '\n'
-    }
-    return { chunk: chunk.trim(), pos }
+    const reader = formatContext.ioReader
+    const pos = reader.getPos()
+    const chunk = await readBlock(() => reader.readLine(), () => reader.error === IOError.END)
+    return { chunk, pos }
   }
 
   private async readCue(formatContext: AVIFormatContext, styles: { style: string, pos: int64 }[]) {
