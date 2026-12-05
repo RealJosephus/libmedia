@@ -29,6 +29,7 @@ import { DURATION_MAX_READ_SIZE, SAMPLE_INDEX_STEP } from './config'
 import roundStandardFramerate from './function/roundStandardFramerate'
 import guessDelayFromPts from './function/guessDelayFromPts'
 import guessDtsFromPts from './function/guessDtsFromPts'
+import probeDecoderResource from './function/probeDecoderResource'
 
 import { mapUint8Array } from '@libmedia/cheap'
 
@@ -224,6 +225,9 @@ async function estimateDurationFromPts(formatContext: AVIFormatContext) {
  * @returns 成功返回 0，否则返回错误码
  */
 export async function analyzeStreams(formatContext: AVIFormatContext): Promise<int32> {
+  const probeResource = formatContext.getDecoderResource && probeDecoderResource(
+    (media: AVMediaType, codec: AVCodecID) => formatContext.getDecoderResource(media, codec)
+  )
   const streamFirstGotMap: Record<int32, boolean> = {}
   const streamDtsMap: Record<int32, int64[]> = {}
   const streamPtsMap: Record<int32, int64[]> = {}
@@ -325,8 +329,8 @@ export async function analyzeStreams(formatContext: AVIFormatContext): Promise<i
       const stream = formatContext.streams[i]
 
       if (stream.disposition & AVDisposition.ATTACHED_PIC) {
-        if (stream.attachedPic && formatContext.getDecoderResource) {
-          const resource = await formatContext.getDecoderResource(stream.codecpar.codecType, stream.codecpar.codecId)
+        if (stream.attachedPic && probeResource) {
+          const resource = await probeResource(stream.codecpar.codecType, stream.codecpar.codecId)
           if (!resource) {
             continue
           }
@@ -437,13 +441,13 @@ export async function analyzeStreams(formatContext: AVIFormatContext): Promise<i
       }
 
       if (!pictureGot[stream.index]
-        && formatContext.getDecoderResource
+        && probeResource
         && !(formatContext.options as DemuxOptions).fastOpen
         && !stream.metadata[AVStreamMetadataKey.ENCRYPTION]
       ) {
         let decoder = decoderMap[stream.index]
         if (!decoder) {
-          const resource = await formatContext.getDecoderResource(stream.codecpar.codecType, stream.codecpar.codecId)
+          const resource = await probeResource(stream.codecpar.codecType, stream.codecpar.codecId)
           if (resource) {
             if (stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {
               decoder = new WasmAudioDecoder({
@@ -489,6 +493,9 @@ export async function analyzeStreams(formatContext: AVIFormatContext): Promise<i
             else {
               decoderMap[stream.index] = decoder
             }
+          }
+          else {
+            pictureGot[stream.index] = true
           }
         }
         if (decoder) {
