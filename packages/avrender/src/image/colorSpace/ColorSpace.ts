@@ -29,6 +29,8 @@ import { Matrix4, Vector3 } from '@libmedia/common/math'
 import * as transferFns from './transferFns'
 import * as primaries from './primaries'
 
+import { lmsPrimeToIctcp } from './ictcp'
+
 export default class ColorSpace {
 
   private matrixId: AVColorSpace
@@ -119,6 +121,8 @@ export default class ColorSpace {
     switch (this.matrixId) {
       case AVColorSpace.AVCOL_SPC_RGB:
         return new Matrix4()
+      case AVColorSpace.AVCOL_SPC_ICTCP:
+        return Matrix4.RowMajor(lmsPrimeToIctcp(this.transferId === AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67, chroma05))
 
       case AVColorSpace.AVCOL_SPC_BT709:
       case AVColorSpace.AVCOL_SPC_UNSPECIFIED:
@@ -218,6 +222,17 @@ export default class ColorSpace {
     const c = (1 << bitDepth) - 1
     const scaleY = c / ay
     switch (this.matrixId) {
+      case AVColorSpace.AVCOL_SPC_ICTCP: {
+        const chromaSpan = 224 << shift
+        const neutral = (128 << shift) / c
+        const offset = neutral - (128 << shift) / chromaSpan
+        return Matrix4.RowMajor([
+          scaleY, 0, 0, -16 / 219,
+          0, c / chromaSpan, 0, offset,
+          0, 0, c / chromaSpan, offset,
+          0, 0, 0, 1
+        ])
+      }
       case AVColorSpace.AVCOL_SPC_RGB:
       case AVColorSpace.AVCOL_SPC_YCOCG:
         return new Matrix4().setScale(new Vector3([scaleY, scaleY, scaleY]))

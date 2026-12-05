@@ -46,6 +46,8 @@ import colorTransformSdrToDstNitsRelative, { computeSdrRelativeToNitsFactor } fr
 import hlgOETF from './transferFn/hlgOETF'
 import pqFromLinear from './transferFn/pqFromLinear'
 import fromLinear from './transferFn/fromLinear'
+import { Matrix4 } from '@libmedia/common/math'
+import { rgbToLms } from '../colorSpace/ictcp'
 
 export default function generateSteps(src: ColorSpace, dst: ColorSpace, options: ColorTransformOptions) {
   const steps: string[] = []
@@ -87,6 +89,9 @@ export default function generateSteps(src: ColorSpace, dst: ColorSpace, options:
           }
       }
 
+      if (src.getMatrixId() === AVColorSpace.AVCOL_SPC_ICTCP) {
+        steps.push(colorTransformMatrix(Matrix4.RowMajor(rgbToLms).invert(), options))
+      }
       if (src.getMatrixId() === AVColorSpace.AVCOL_SPC_BT2020_CL) {
         steps.push(colorTransformMatrix(src.getTransformMatrix(options.bitDepth).invert(), options))
       }
@@ -147,6 +152,9 @@ export default function generateSteps(src: ColorSpace, dst: ColorSpace, options:
       // 8. XYZ 转 RGB
       steps.push(colorTransformMatrix(dst.getPrimaryMatrix().invert(), options))
 
+      if (dst.getMatrixId() === AVColorSpace.AVCOL_SPC_ICTCP) {
+        steps.push(colorTransformMatrix(Matrix4.RowMajor(rgbToLms), options))
+      }
       if (dst.getMatrixId() === AVColorSpace.AVCOL_SPC_BT2020_CL) {
         steps.push(colorTransformMatrix(dst.getTransformMatrix(options.bitDepth), options))
       }
@@ -163,13 +171,14 @@ export default function generateSteps(src: ColorSpace, dst: ColorSpace, options:
           computeSdrRelativeToNitsFactor(PQRefMaxLumNits, options)
           steps.push(colorTransformSdrToDstNitsRelative(options))
           steps.push(pqFromLinear(options))
+          break
         default:
           const fn = dst.getInverseTransferFunction()
           if (fn) {
-            steps.push(transferFn(fn, src.hasExtendedSkTransferFn(), options))
+            steps.push(transferFn(fn, dst.hasExtendedSkTransferFn(), options))
           }
           else {
-            steps.push(fromLinear(src.getTransferId(), options))
+            steps.push(fromLinear(dst.getTransferId(), options))
           }
           break
       }
