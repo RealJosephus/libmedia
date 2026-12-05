@@ -46,6 +46,7 @@ import {
   type AVPacketPool,
   type AVPacketRef,
   AVPacketPoolImpl,
+  refAVPacket,
   AVFramePoolImpl,
   intread,
   getAVPacketSideData,
@@ -99,6 +100,7 @@ import {
 
 import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
+import { DecoderStartup } from './DecoderStartup'
 
 import type { AlphaVideoFrame } from './struct/type'
 import { isAlphaVideoFrame } from './util'
@@ -139,6 +141,9 @@ type SelfTask = Omit<VideoDecodeTaskOptions, 'resource'> & {
   lastDecodeTimestamp: number
 
   firstDecoded: boolean
+  startup: DecoderStartup<pointer<AVPacketRef>>
+  replay: pointer<AVPacketRef>[]
+  pendingPacket?: Promise<pointer<AVPacketRef>>
 
   decoderFallbackReady: Promise<number>
 
@@ -166,9 +171,35 @@ export default class VideoDecodePipeline extends Pipeline {
     super()
   }
 
+  private fallbackAtStartup(task: SelfTask, reason: string) {
+    if (!task.hardwareDecoder || task.targetDecoder !== task.hardwareDecoder || task.firstDecoded) return
+    task.replay.push(...task.startup.take())
+    task.targetDecoder = task.softwareDecoder
+    task.hardwareDecoder.close()
+    task.hardwareDecoder = null
+    task.needKeyFrame = true
+    task.decoderFallbackReady = this.openSoftwareDecoder(task).catch(() => errorType.CODEC_NOT_SUPPORT)
+    logger.warn(`hardware video decoder produced no frame (${reason}), replaying ${task.replay.length} packets, taskId: ${task.taskId}`)
+  }
+
+  private clearStartup(task: SelfTask) {
+    task.startup.clear()
+    for (const packet of task.replay) task.avpacketPool.release(packet)
+    task.replay.length = 0
+    if (task.pendingPacket) {
+      task.pendingPacket.then(packet => { if (packet > 0) task.avpacketPool.release(packet) }, () => {})
+      task.pendingPacket = undefined
+    }
+  }
+
   private createWebCodecDecoder(task: SelfTask, enableHardwareAcceleration: boolean = true) {
-    return new WebVideoDecoder({
+    const decoder = new WebVideoDecoder({
       onError: (error) => {
+        if (task.targetDecoder !== decoder) return
+        if (decoder === task.hardwareDecoder && !task.firstDecoded) {
+          this.fallbackAtStartup(task, String(error))
+          return
+        }
         if (task.hardwareRetryCount > 3 || !task.firstDecoded) {
           if (task.targetDecoder === task.hardwareDecoder) {
             task.targetDecoder = task.softwareDecoder
@@ -179,6 +210,10 @@ export default class VideoDecodePipeline extends Pipeline {
           }
           else if (task.targetDecoder === task.softwareDecoder) {
             task.softwareDecoder.close()
+            if (!task.resource) {
+              task.decoderFallbackReady = Promise.resolve(errorType.CODEC_NOT_SUPPORT)
+              return
+            }
             task.softwareDecoder = this.createWasmcodecDecoder(task, task.resource)
             task.targetDecoder = task.softwareDecoder
             task.softwareDecoderOpened = false
@@ -201,6 +236,12 @@ export default class VideoDecodePipeline extends Pipeline {
         task.leftIPCPort.request('requestKeyframe')
       },
       onReceiveVideoFrame(frame, alpha) {
+        if (task.targetDecoder !== decoder) {
+          frame.close()
+          alpha?.close()
+          return
+        }
+        if (!task.firstDecoded && task.startup.settled) task.startup.clear()
         if (alpha) {
           (frame as AlphaVideoFrame).alpha = alpha
         }
@@ -219,6 +260,7 @@ export default class VideoDecodePipeline extends Pipeline {
       optimizeForLatency: task.preferLatency,
       alpha: task.keepAlpha ? 'keep' : 'discard'
     })
+    return decoder
   }
 
   private createWasmcodecDecoder(task: SelfTask, resource: WebAssemblyResource) {
@@ -278,6 +320,8 @@ export default class VideoDecodePipeline extends Pipeline {
       hardwareRetryCount: 0,
       lastDecodeTimestamp: 0,
       firstDecoded: false,
+      startup: new DecoderStartup(packet => task.avpacketPool.release(packet), () => this.fallbackAtStartup(task, '1500 ms deadline')),
+      replay: [],
       decoderFallbackReady: null,
       softwareDecoderOpened: false,
       discard: AVDiscard.AVDISCARD_DEFAULT,
@@ -328,6 +372,7 @@ export default class VideoDecodePipeline extends Pipeline {
           }
           else if (!task.inputEnd) {
             while (true) {
+              if (!this.tasks.has(task.taskId)) break
               if (frameCaches.length) {
                 replyFrame(request, frameCaches.shift())
                 break
@@ -354,15 +399,34 @@ export default class VideoDecodePipeline extends Pipeline {
               if (task.lastDecodeTimestamp === NOPTS_VALUE) {
                 task.lastDecodeTimestamp = getTimestamp()
               }
-              const avpacket = await this.pullAVPacketInternal(task, leftIPCPort)
+              if (task.startup.full) {
+                await task.startup.settled
+                continue
+              }
+              let avpacket = task.replay.shift()
+              if (avpacket === undefined) {
+                const read = task.pendingPacket ??= this.pullAVPacketInternal(task, leftIPCPort)
+                const packet = task.startup.settled ? await Promise.race([read, task.startup.settled]) : await read
+                if (packet === null || read !== task.pendingPacket) continue
+                // A failed hardware decoder may have put the original keyframe back while the source was reading.
+                if (task.replay.length) continue
+                task.pendingPacket = undefined
+                avpacket = packet
+              }
 
               if (avpacket === IOError.END) {
                 if (task.targetDecoder === task.hardwareDecoder) {
                   // 硬解的 flush 有时会卡主，这里设置 2 秒超时，若超时只能丢弃还未 flush 出来的帧了
-                  let ret = await Promise.race([
+                  const hardware = task.hardwareDecoder
+                  const flushed = Promise.race([
                     new Sleep(2),
-                    task.targetDecoder.flush()
+                    hardware.flush()
                   ])
+                  if (task.startup.settled) await Promise.race([flushed, task.startup.settled])
+                  if (task.targetDecoder !== hardware) continue
+                  const ret = await flushed
+                  if (task.startup.settled) this.fallbackAtStartup(task, 'end of input')
+                  if (task.targetDecoder !== hardware) continue
                   if (ret) {
                     logger.warn(`video hardware decoder flush failed, ignore it, taskId: ${task.taskId}`)
                   }
@@ -426,7 +490,13 @@ export default class VideoDecodePipeline extends Pipeline {
                     continue
                   }
                 }
-                let ret = task.targetDecoder.decode(avpacket)
+                if (task.targetDecoder === task.hardwareDecoder && !task.firstDecoded) {
+                  const held = task.avpacketPool.alloc()
+                  refAVPacket(held, avpacket)
+                  task.startup.hold(held, avpacket.size)
+                }
+                const submittedTo = task.targetDecoder
+                let ret = submittedTo.decode(avpacket)
 
                 if (avpacket.flags & AVPacketFlags.AV_PKT_FLAG_KEY) {
                   // 更新 task.parameters 到最新的 extradata
@@ -443,6 +513,15 @@ export default class VideoDecodePipeline extends Pipeline {
 
                 if (ret < 0) {
                   task.stats.videoDecodeErrorPacketCount++
+                  if (submittedTo !== task.targetDecoder) {
+                    task.avpacketPool.release(avpacket)
+                    continue
+                  }
+                  if (task.startup.settled) {
+                    task.avpacketPool.release(avpacket)
+                    this.fallbackAtStartup(task, 'decode error')
+                    continue
+                  }
                   // 硬解或者 webcodecs 软解失败
                   if ((task.targetDecoder instanceof WebVideoDecoder) && task.softwareDecoder) {
 
@@ -630,6 +709,9 @@ export default class VideoDecodePipeline extends Pipeline {
   ) {
     const task = this.tasks.get(taskId)
     if (task) {
+      this.clearStartup(task)
+      task.firstDecoded = false
+      task.softwareDecoderOpened = false
       const codecpar = reinterpret_cast<pointer<AVCodecParameters>>(avMallocz(sizeof(AVCodecParameters)))
       if (isPointer(parameters)) {
         copyCodecParameters(codecpar, parameters)
@@ -852,6 +934,8 @@ export default class VideoDecodePipeline extends Pipeline {
   public async resetTask(taskId: string) {
     const task = this.tasks.get(taskId)
     if (task) {
+      this.clearStartup(task)
+      task.firstDecoded = false
       if (task.targetDecoder === task.softwareDecoder) {
         await task.targetDecoder.flush()
       }
@@ -895,6 +979,7 @@ export default class VideoDecodePipeline extends Pipeline {
   public async unregisterTask(taskId: string): Promise<void> {
     const task = this.tasks.get(taskId)
     if (task) {
+      this.clearStartup(task)
       task.rightPort.close()
       task.leftPort.close()
       if (task.softwareDecoder) {

@@ -121,7 +121,7 @@ export default class WebVideoDecoder {
     }
   }
 
-  private async output(frame: VideoFrame) {
+  private async output(frame: VideoFrame, owner: VideoDecoder) {
 
     if (this.patchColorSpace) {
       frame.realColorSpace = this.patchColorSpace
@@ -139,7 +139,7 @@ export default class WebVideoDecoder {
     if (this.alphaPending.has(frame.timestamp)) {
       await this.alphaPending.get(frame.timestamp)!.promise
       // decoder 关闭触发的直接 close VideoFrame 退出
-      if (!this.decoder) {
+      if (this.decoder !== owner) {
         frame.close()
         return
       }
@@ -352,10 +352,14 @@ export default class WebVideoDecoder {
       this.alphaDecoder.close()
     }
 
-    this.decoder = new VideoDecoder({
-      output: this.output.bind(this),
-      error: this.error.bind(this)
+    const decoder = new VideoDecoder({
+      output: frame => {
+        if (this.decoder === decoder) this.output(frame, decoder)
+        else frame.close()
+      },
+      error: error => { if (this.decoder === decoder) this.error(error) }
     })
+    this.decoder = decoder
 
     this.decoder.reset()
     this.decoder.configure(config)
@@ -367,10 +371,14 @@ export default class WebVideoDecoder {
       )
       && this.options.alpha === 'keep'
     ) {
-      this.alphaDecoder = new VideoDecoder({
-        output: this.outputAlpha.bind(this),
-        error: this.errorAlpha.bind(this)
+      const alphaDecoder = new VideoDecoder({
+        output: frame => {
+          if (this.alphaDecoder === alphaDecoder) this.outputAlpha(frame)
+          else frame.close()
+        },
+        error: error => { if (this.alphaDecoder === alphaDecoder) this.errorAlpha(error) }
       })
+      this.alphaDecoder = alphaDecoder
       this.alphaDecoder.reset()
       this.alphaDecoder.configure(config)
     }
