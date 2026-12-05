@@ -25,6 +25,7 @@
 
 import endWhenDrained from './endWhenDrained'
 import MsePacketPort from './MsePacketPort'
+import VideoAppendWindow from './VideoAppendWindow'
 import {
   errorType,
   type AVPacketPool,
@@ -157,6 +158,7 @@ interface MSEResource {
   oformat: OFormat
   ioWriter: IOWriter
   bufferQueue: SeekableWriteBuffer
+  videoAppendWindow?: VideoAppendWindow
   track: Track
   streamIndex: int32
   pullIPC: MsePacketPort<pointer<AVPacketRef> | AVPacketSerialize>
@@ -589,7 +591,20 @@ export default class MSEPipeline extends Pipeline {
     return mediaSource.addSourceBuffer(this.getMimeType(codecpar))
   }
 
+  private appendMuxedBytes(resource: MSEResource) {
+    resource.videoAppendWindow?.reset()
+    if (resource.bufferQueue.size) resource.track.addBuffer(resource.bufferQueue.flush())
+  }
+
+  private drainVideoConfiguration(resource: MSEResource) {
+    if (resource.videoAppendWindow) {
+      mux.flush(resource.oformatContext)
+      this.appendMuxedBytes(resource)
+    }
+  }
+
   private mixExtradata(resource: MSEResource, extradata: pointer<uint8>, extradataSize: int32) {
+    this.drainVideoConfiguration(resource)
     const codecpar = resource.oformatContext.streams[0].codecpar
     if (codecpar.extradata) {
       avFree(codecpar.extradata)
@@ -624,6 +639,7 @@ export default class MSEPipeline extends Pipeline {
       if (!hasCenc && !resource.ignoreEncryption
         || hasCenc && resource.ignoreEncryption
       ) {
+        this.drainVideoConfiguration(resource)
         resource.track.changeMimeType(
           this.getMimeType(addressof(resource.oformatContext.streams[0].codecpar)),
           resource.enableRawMpeg ? 'sequence' : 'segments'
@@ -863,16 +879,17 @@ export default class MSEPipeline extends Pipeline {
       mux.writeTrailer(resource.oformatContext)
       mux.flush(resource.oformatContext)
     }
-    if (resource.bufferQueue.size) {
-      resource.track.addBuffer(resource.bufferQueue.flush())
-    }
+    this.appendMuxedBytes(resource)
     resource.track.end()
   }
 
   private createLoop(resource: MSEResource, task: SelfTask) {
     resource.loop = new LoopTask(() => {
 
-      const canPlayBufferTime = resource.track.getBufferedDuration(task.currentTime + (getTimestamp() - task.currentTimeNTP) / 1000)
+      const now = getTimestamp()
+      const canPlayBufferTime = resource.track.getBufferedDuration(task.currentTime + (now - task.currentTimeNTP) / 1000)
+      const window = resource.videoAppendWindow
+      if (window?.ready(now, canPlayBufferTime, resource.bufferQueue.byteLength)) this.appendMuxedBytes(resource)
 
       if (canPlayBufferTime > task.maxBuffer * (task.playRate > 100n ? (Number(task.playRate) / 100) : 1)) {
         resource.loop.emptyTask()
@@ -933,7 +950,13 @@ export default class MSEPipeline extends Pipeline {
 
         this.writeAVPacket(avpacket, resource, true)
 
-        resource.track.addBuffer(resource.bufferQueue.flush())
+        if (window && resource.bufferQueue.size) {
+          window.add(now)
+          if (window.ready(now, canPlayBufferTime, resource.bufferQueue.byteLength)) this.appendMuxedBytes(resource)
+        }
+        else {
+          this.appendMuxedBytes(resource)
+        }
 
         const codecType = resource.oformatContext.streams[0].codecpar.codecType
         if (codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
@@ -1019,6 +1042,7 @@ export default class MSEPipeline extends Pipeline {
 
   private resetResource(resource: MSEResource, task: SelfTask) {
     resource.track.destroy()
+    resource.videoAppendWindow?.reset()
     resource.bufferQueue.flush()
     resource.oformatContext.oformat.destroy(resource.oformatContext)
     const oformat = this.createMuxer(addressof(resource.oformatContext.streams[0].codecpar), resource.ignoreEncryption)
@@ -1180,6 +1204,7 @@ export default class MSEPipeline extends Pipeline {
       }
       else if (codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
         resource.type = 'video'
+        if (!task.isLive) resource.videoAppendWindow = new VideoAppendWindow()
         task.video = resource
         task.stats.width = codecpar.width
         task.stats.height = codecpar.height
@@ -1218,6 +1243,7 @@ export default class MSEPipeline extends Pipeline {
       const resource = codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO ? task.audio : task.video
       if (resource) {
 
+        resource.videoAppendWindow?.reset()
         resource.bufferQueue.flush()
 
         // 等待 track abort
@@ -1418,6 +1444,7 @@ export default class MSEPipeline extends Pipeline {
         if (!task.video.enableRawMpeg) {
           mux.flush(task.video.oformatContext)
         }
+        task.video.videoAppendWindow?.reset()
         task.video.bufferQueue.flush()
 
         if (browser.safari || os.ios) {

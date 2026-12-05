@@ -194,6 +194,9 @@ export default class Track {
         this.sourceBuffer.changeType(operator.type)
         this.sourceBuffer.mode = operator.mode
         this.sourceBuffer.timestampOffset = 0
+        // changeType is synchronous and does not dispatch updateend.
+        if (this.operatorQueue.length) this.enqueue()
+        else this.updating = false
       }
     }
   }

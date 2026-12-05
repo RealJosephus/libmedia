@@ -134,4 +134,8 @@ export default class SeekableWriteBuffer {
   get size() {
     return this.queue.length
   }
+
+  get byteLength() {
+    return Number(this.endPos - this.startPos)
+  }
 }
