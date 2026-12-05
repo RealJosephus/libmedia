@@ -6,14 +6,39 @@ import getMediaSource from '../packages/avplayer/src/function/getMediaSource.ts'
 
 function mediaElement() {
   const children = []
-  return {
+  return Object.assign(new EventTarget(), {
     children, nodeName: 'VIDEO', disableRemotePlayback: false, srcObject: null,
     src: '', loads: 0, load() { this.loads++ },
     getAttribute(key) { return this[key] }, removeAttribute(key) { this[key] = '' },
-    ownerDocument: { createElement: () => ({ remove() { children.splice(children.indexOf(this), 1) } }) },
+    ownerDocument: { visibilityState: 'visible', createElement: () => ({ remove() { children.splice(children.indexOf(this), 1) } }) },
     appendChild(child) { children.push(child) }
-  }
+  })
 }
+
+test('restarts a ready but stationary local managed clock once and leaves other transports alone', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const scenario of ['stalled', 'playing', 'paused', 'seeking', 'receiver', 'no data', 'hidden', 'unmuted', 'detached']) {
+    const element = Object.assign(mediaElement(), { muted: true, paused: false, seeking: false, ended: false, readyState: 4,
+      currentTime: 0.0003, playbackRate: 1, buffered: { length: 1, start: () => 0, end: () => 12 } })
+    const detach = attachMediaSource(element, new Blob(), true)
+    element.currentSrc = scenario === 'receiver' ? 'https://receiver.example/movie.m3u8' : element.src
+    if (scenario === 'unmuted') element.muted = false
+    element.dispatchEvent(new Event('playing'))
+    if (scenario === 'playing') element.currentTime = 0.5
+    if (scenario === 'paused' || scenario === 'seeking') element.dispatchEvent(new Event(scenario === 'paused' ? 'pause' : 'seeking'))
+    if (scenario === 'no data') element.buffered.length = 0
+    if (scenario === 'hidden') element.ownerDocument.visibilityState = 'hidden'
+    if (scenario === 'detached') detach()
+    t.mock.timers.tick(1500)
+    const expected = scenario === 'stalled' ? 0.0013 : scenario === 'playing' ? 0.5 : 0.0003
+    assert.ok(Math.abs(element.currentTime - expected) < 1e-8, scenario)
+    if (scenario === 'stalled') {
+      element.dispatchEvent(new Event('playing')); t.mock.timers.tick(1500)
+      assert.ok(Math.abs(element.currentTime - expected) < 1e-8)
+    }
+    detach()
+  }
+})
 
 test('prefers the managed constructor when both APIs exist and supports standard-only environments', t => {
   class Standard {}

@@ -1,3 +1,39 @@
+function watchManagedStart(element: HTMLMediaElement, isLocal: () => boolean) {
+  let timer: ReturnType<typeof setTimeout>
+  let finished = false
+  function cancel() {
+    clearTimeout(timer)
+  }
+  function playing() {
+    cancel()
+    const start = element.currentTime
+    if (finished || !element.muted || start >= 0.05 || !isLocal()) return
+    timer = setTimeout(() => {
+      if (element.paused || element.seeking || element.ended || element.ownerDocument.visibilityState !== 'visible' || !isLocal()) return
+      const position = element.currentTime
+      if (Math.abs(position - start) > 0.005) { finished = true; return }
+      if (element.readyState < 3 || element.playbackRate <= 0) return
+      for (let i = 0; i < element.buffered.length; i++) {
+        if (element.buffered.start(i) <= position && element.buffered.end(i) >= position + 0.25) {
+          // WebKit can display the first picture and leave the clock parked on an already-buffered source.
+          finished = true
+          element.currentTime = position + 0.001
+          return
+        }
+      }
+    }, 1500)
+  }
+  element.addEventListener('playing', playing)
+  element.addEventListener('pause', cancel)
+  element.addEventListener('seeking', cancel)
+  return () => {
+    cancel()
+    element.removeEventListener('playing', playing)
+    element.removeEventListener('pause', cancel)
+    element.removeEventListener('seeking', cancel)
+  }
+}
+
 /** Keep the local MSE and receiver-playable HLS URLs on the same media element. */
 export default function attachMediaSource(element: HTMLMediaElement, source: MediaSource | MediaSourceHandle,
   managed: boolean, hlsUrl?: string): () => void {
@@ -22,10 +58,13 @@ export default function attachMediaSource(element: HTMLMediaElement, source: Med
     else element.src = objectUrl
   }
   if (hlsUrl) candidate(hlsUrl, 'application/x-mpegURL')
+  const stopWatching = managed && element.nodeName === 'VIDEO' ? watchManagedStart(element,
+    () => objectUrl ? element.currentSrc === objectUrl : element.srcObject === source) : undefined
   let attached = true
   return () => {
     if (!attached) return
     attached = false
+    stopWatching?.()
     for (const child of children) child.remove()
     if (element.srcObject === source) element.srcObject = null
     if (objectUrl && element.getAttribute('src') === objectUrl) element.removeAttribute('src')
