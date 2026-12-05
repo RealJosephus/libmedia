@@ -23,8 +23,8 @@
  *
  */
 
-import type { AVSampleFormat, AVChannelLayout, AVPCMBuffer } from '@libmedia/avutil'
-import { errorType } from '@libmedia/avutil'
+import { type AVSampleFormat, AVChannelLayout, type AVPCMBuffer, avMallocz, avFree, errorType } from '@libmedia/avutil'
+import { channel } from '@libmedia/avutil/internal'
 import { type WebAssemblyResource, WebAssemblyRunner } from '@libmedia/cheap'
 import { logger } from '@libmedia/common'
 
@@ -33,6 +33,15 @@ export interface PCMParameters {
   sampleRate: int32
   format: AVSampleFormat
   layout?: pointer<AVChannelLayout>
+  channelMask?: uint64
+}
+
+function ownParameters(parameters: PCMParameters): PCMParameters {
+  if (!parameters.layout && !parameters.channelMask) return { ...parameters, layout: nullptr }
+  const layout: pointer<AVChannelLayout> = avMallocz(sizeof(AVChannelLayout))
+  if (parameters.layout) channel.copyChannelLayout(layout, parameters.layout)
+  else channel.setChannelLayoutFromMask(layout, parameters.channelMask)
+  return { ...parameters, layout }
 }
 
 export type ResamplerOptions = {
@@ -65,24 +74,23 @@ export default class Resampler {
 
   public async open(input: PCMParameters, output: PCMParameters): Promise<int32> {
 
-    this.inputParameters = input
-    this.outputParameters = output
-
     await this.resampler.run()
+    this.inputParameters = ownParameters(input)
+    this.outputParameters = ownParameters(output)
 
     this.resampler.invoke(
       'resample_set_input_parameters',
       input.sampleRate,
       input.channels,
       input.format,
-      input.layout || nullptr
+      this.inputParameters.layout
     )
     this.resampler.invoke(
       'resample_set_output_parameters',
       output.sampleRate,
       output.channels,
       output.format,
-      output.layout || nullptr
+      this.outputParameters.layout
     )
 
     if (this.options.centerMixLevel != null) {
@@ -99,6 +107,9 @@ export default class Resampler {
   }
 
   public resample(input: pointer<pointer<uint8>>, output: pointer<AVPCMBuffer>, numberOfFrames: int32) {
+    if (output.channels !== this.outputParameters.channels || output.format !== this.outputParameters.format) {
+      output.maxnbSamples = 0
+    }
     return this.resampler.invoke<int32>('resample_process', input, output, numberOfFrames)
   }
 
@@ -130,6 +141,14 @@ export default class Resampler {
     this.opened = false
     this.resampler.invoke('resample_destroy')
     this.resampler.destroy()
+    for (const parameters of [this.inputParameters, this.outputParameters]) {
+      if (parameters?.layout) {
+        channel.unInitChannelLayout(parameters.layout)
+        avFree(parameters.layout)
+      }
+    }
+    this.inputParameters = undefined
+    this.outputParameters = undefined
   }
 
   public getInputPCMParameters() {

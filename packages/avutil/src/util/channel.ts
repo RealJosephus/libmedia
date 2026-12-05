@@ -29,7 +29,7 @@ import { AVChannel, AVChannelOrder } from '../audiosamplefmt'
 import { avFreep, avMallocz } from './mem'
 import * as error from '../error'
 
-import { memset } from '@libmedia/cheap'
+import { memset, memcpy } from '@libmedia/cheap'
 
 export function getChannelLayoutNBChannels(layout: uint64) {
   return popCount64(layout)
@@ -40,6 +40,28 @@ export function unInitChannelLayout(channelLayout: pointer<AVChannelLayout>) {
     avFreep(addressof(channelLayout.u.map))
   }
   memset(channelLayout, 0, sizeof(accessof(channelLayout)))
+}
+
+export function copyChannelLayout(dst: pointer<AVChannelLayout>, src: pointer<AVChannelLayout>) {
+  if (dst === src) return
+  unInitChannelLayout(dst)
+  memcpy(dst, src, sizeof(accessof(src)))
+  if (src.order === AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM && src.u.map) {
+    const bytes = reinterpret_cast<size>(src.nbChannels as uint32) * sizeof(accessof(src.u.map))
+    dst.u.map = avMallocz(bytes)
+    memcpy(dst.u.map, src.u.map, bytes)
+  }
+}
+
+export function sameChannelLayout(a: pointer<AVChannelLayout>, b: pointer<AVChannelLayout>) {
+  if (a === b) return true
+  if (!a || !b || a.order !== b.order || a.nbChannels !== b.nbChannels) return false
+  if (a.order === AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC) return true
+  if (a.order !== AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM) return a.u.mask === b.u.mask
+  for (let i = 0; i < a.nbChannels; i++) {
+    if (a.u.map[i].id !== b.u.map[i].id) return false
+  }
+  return true
 }
 
 export function setChannelLayoutFromMask(channelLayout: pointer<AVChannelLayout>, mask: uint64) {

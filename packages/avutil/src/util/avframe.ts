@@ -31,7 +31,8 @@ import { AVChromaLocation, AVColorPrimaries, AVColorRange, AVColorSpace, AVColor
 import { avbufferAlloc, avbufferRef, avbufferReplace, avbufferUnref } from './avbuffer'
 import { avDictCopy, freeAVDict } from './avdict'
 import { INVALID_ARGUMENT, NO_MEMORY } from '../error'
-import { getChannelLayoutNBChannels, unInitChannelLayout } from './channel'
+import { copyChannelLayout, getChannelLayoutNBChannels, unInitChannelLayout } from './channel'
+import { AVChannelOrder } from '../audiosamplefmt'
 import { sampleFormatGetLinesize, sampleFormatIsPlanar } from './sample'
 import type { AVBufferRef } from '../struct/avbuffer'
 import * as errorType from '../error'
@@ -346,7 +347,7 @@ export function refAVFrame(dst: pointer<AVFrame>, src: pointer<AVFrame>) {
   dst.width = src.width
   dst.height = src.height
 
-  dst.chLayout = src.chLayout
+  copyChannelLayout(addressof(dst.chLayout), addressof(src.chLayout))
 
   dst.nbSamples = src.nbSamples
 
@@ -407,7 +408,7 @@ export function refAVFrame(dst: pointer<AVFrame>, src: pointer<AVFrame>) {
       return INVALID_ARGUMENT
     }
 
-    assert(!src.chLayout.u.mask || src.chLayout.nbChannels == getChannelLayoutNBChannels(src.chLayout.u.mask))
+    assert(src.chLayout.order !== AVChannelOrder.AV_CHANNEL_ORDER_NATIVE || src.chLayout.nbChannels === getChannelLayoutNBChannels(src.chLayout.u.mask))
 
     dst.extendedData = avMallocz(reinterpret_cast<int32>(sizeof(accessof(dst.extendedData))) * ch)
     if (!dst.extendedData) {

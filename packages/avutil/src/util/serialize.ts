@@ -30,7 +30,8 @@ import { mapUint8Array, memcpyFromUint8Array, memset } from '@libmedia/cheap'
 import { addAVPacketData, addAVPacketSideData, addSideData, createAVPacket, freeAVPacketSideData, getAVPacketData } from './avpacket'
 import { avFree, avMalloc } from './mem'
 import type { AVChromaLocation, AVColorPrimaries, AVColorRange, AVColorSpace, AVColorTransferCharacteristic, AVFieldOrder, AVPixelFormat } from '../pixfmt'
-import type { AVChannelOrder, AVSampleFormat } from '../audiosamplefmt'
+import { type AVChannel, AVChannelOrder, type AVSampleFormat } from '../audiosamplefmt'
+import { initCustomChannelLayout, unInitChannelLayout } from './channel'
 import AVCodecParameters from '../struct/avcodecparameters'
 
 export interface AVPacketSerialize {
@@ -78,6 +79,7 @@ export interface AVCodecParametersSerialize {
     order: AVChannelOrder
     nbChannels: int32
     u: uint64
+    map?: { id: AVChannel, name: Uint8Array }[]
   }
   sampleRate: int32
   blockAlign: int32
@@ -180,7 +182,7 @@ export function serializeAVCodecParameters(codecpar: pointer<AVCodecParameters>)
     chLayout: {
       order: codecpar.chLayout.order,
       nbChannels: codecpar.chLayout.nbChannels,
-      u: codecpar.chLayout.u.mask
+      u: codecpar.chLayout.order === AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM ? 0n : codecpar.chLayout.u.mask
     },
     sampleRate: codecpar.sampleRate,
     blockAlign: codecpar.blockAlign,
@@ -191,6 +193,13 @@ export function serializeAVCodecParameters(codecpar: pointer<AVCodecParameters>)
     flags: codecpar.flags
   }
 
+  if (codecpar.chLayout.order === AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM) {
+    serialize.chLayout.map = []
+    for (let i = 0; i < codecpar.chLayout.nbChannels; i++) {
+      serialize.chLayout.map.push({ id: codecpar.chLayout.u.map[i].id,
+        name: mapUint8Array(addressof(codecpar.chLayout.u.map[i].name[0]), 16).slice() })
+    }
+  }
   if (codecpar.extradataSize) {
     serialize.extradata = mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize)).slice()
   }
@@ -253,9 +262,23 @@ export function unserializeAVCodecParameters(serialize: AVCodecParametersSeriali
   codecpar.colorSpace = serialize.colorSpace
   codecpar.chromaLocation = serialize.chromaLocation
   codecpar.videoDelay = serialize.videoDelay
-  codecpar.chLayout.order = serialize.chLayout.order
+  unInitChannelLayout(addressof(codecpar.chLayout))
   codecpar.chLayout.nbChannels = serialize.chLayout.nbChannels
-  codecpar.chLayout.u.mask = serialize.chLayout.u
+  if (serialize.chLayout.order === AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM) {
+    const map = serialize.chLayout.map
+    if (map?.length && map.length === serialize.chLayout.nbChannels) {
+      initCustomChannelLayout(addressof(codecpar.chLayout), map.length)
+      for (let i = 0; i < map.length; i++) {
+        codecpar.chLayout.u.map[i].id = map[i].id
+        const name = map[i].name.subarray(0, 16)
+        memcpyFromUint8Array(addressof(codecpar.chLayout.u.map[i].name[0]), name.length, name)
+      }
+    }
+  }
+  else {
+    codecpar.chLayout.order = serialize.chLayout.order
+    codecpar.chLayout.u.mask = serialize.chLayout.u
+  }
   codecpar.sampleRate = serialize.sampleRate
   codecpar.blockAlign = serialize.blockAlign
   codecpar.frameSize = serialize.frameSize

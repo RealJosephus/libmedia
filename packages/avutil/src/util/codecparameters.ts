@@ -25,7 +25,7 @@
 
 import type AVCodecParameters from '../struct/avcodecparameters'
 import { avFree, avFreep, avMalloc, avMallocz } from './mem'
-import { unInitChannelLayout } from './channel'
+import { copyChannelLayout, unInitChannelLayout } from './channel'
 import { freeAVPacketSideData } from './avpacket'
 import { AVCodecID, AVMediaType } from '../codec'
 import { AVChannelOrder } from '../audiosamplefmt'
@@ -87,7 +87,7 @@ export function copyCodecParameters(dst: pointer<AVCodecParameters>, src: pointe
   dst.colorSpace = src.colorSpace
   dst.chromaLocation = src.chromaLocation
   dst.videoDelay = src.videoDelay
-  dst.chLayout = src.chLayout
+  copyChannelLayout(addressof(dst.chLayout), addressof(src.chLayout))
   dst.sampleRate = src.sampleRate
   dst.blockAlign = src.blockAlign
   dst.frameSize = src.frameSize

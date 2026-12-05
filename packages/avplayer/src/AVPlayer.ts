@@ -121,6 +121,8 @@ import {
 
 import {
   AV_MILLI_TIME_BASE_Q,
+  channel,
+  configureAudioDestination,
   getHardwarePreference,
   mediaType2AVMediaType,
   Ext2Format
@@ -2528,10 +2530,10 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         this.playChannels = 2
       }
       else {
-        this.playChannels = Math.min(
-          audioStream.codecpar.chLayout.nbChannels,
-          AVPlayer.audioContext.destination.maxChannelCount || 2
-        )
+        const channels = this.formatContext.streams
+          .filter(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
+          .map(stream => stream.codecpar.chLayout.nbChannels)
+        this.playChannels = configureAudioDestination(AVPlayer.audioContext.destination, channels)
       }
 
       let resamplerResource = await this.getResource('resampler')
@@ -4073,7 +4075,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
         if (stream.codecpar.codecId !== this.selectedAudioStream.codecpar.codecId
           || stream.codecpar.sampleRate !== this.selectedAudioStream.codecpar.sampleRate
-          || stream.codecpar.chLayout.nbChannels !== this.selectedAudioStream.codecpar.chLayout.nbChannels
+          || !channel.sameChannelLayout(addressof(stream.codecpar.chLayout), addressof(this.selectedAudioStream.codecpar.chLayout))
           || stream.codecpar.profile !== this.selectedAudioStream.codecpar.profile
         ) {
           if (this.useMSE && defined(ENABLE_MSE)) {

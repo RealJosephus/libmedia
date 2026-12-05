@@ -41,6 +41,7 @@ import {
   avMallocz,
   AVPCMBufferPoolImpl,
   AVSampleFormat,
+  AVChannelOrder,
   type AVPCMBuffer,
   type AVPCMBufferPool,
   type AVPCMBufferRef,
@@ -48,6 +49,8 @@ import {
 
 import {
   AV_MILLI_TIME_BASE_Q,
+  channel,
+  webAudioSpeakerMask,
   AV_TIME_BASE_Q
 } from '@libmedia/avutil/internal'
 
@@ -188,6 +191,7 @@ export default class AudioRenderPipeline extends Pipeline {
   }
 
   private async createTask(options: AudioRenderTaskOptions): Promise<number> {
+    const speakerMask = webAudioSpeakerMask(options.playChannels)
     const leftIPCPort = new IPCPort(options.leftPort)
     const rightIPCPort = new IPCPort(options.rightPort)
     const controlIPCPort = new IPCPort(options.controlPort)
@@ -323,10 +327,13 @@ export default class AudioRenderPipeline extends Pipeline {
         task.lastRenderTimestamp = getTimestamp()
 
         let releaseAudioFrame = true
+        const layout = audioFrame.chLayout.order === AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC ? nullptr : addressof(audioFrame.chLayout)
+        const remap = layout && (layout.order !== AVChannelOrder.AV_CHANNEL_ORDER_NATIVE || speakerMask && layout.u.mask !== speakerMask)
 
         if (audioFrame.sampleRate !== task.playSampleRate
           || audioFrame.format !== task.playFormat
           || audioFrame.chLayout.nbChannels !== task.playChannels
+          || remap
           || task.useStretchpitcher
         ) {
           if (task.resampler) {
@@ -335,6 +342,7 @@ export default class AudioRenderPipeline extends Pipeline {
             if (current.format !== audioFrame.format
               || current.sampleRate !== audioFrame.sampleRate
               || current.channels !== audioFrame.chLayout.nbChannels
+              || !channel.sameChannelLayout(current.layout || nullptr, layout)
               || !task.useStretchpitcher && output.format !== task.playFormat
             ) {
               task.resampler.close()
@@ -346,18 +354,26 @@ export default class AudioRenderPipeline extends Pipeline {
               resource: task.resamplerResource,
               centerMixLevel: task.centerMixLevel
             })
-            await task.resampler.open(
+            const opened = await task.resampler.open(
               {
                 sampleRate: audioFrame.sampleRate,
                 format: audioFrame.format,
-                channels: audioFrame.chLayout.nbChannels
+                channels: audioFrame.chLayout.nbChannels,
+                layout
               },
               {
                 sampleRate: task.playSampleRate,
                 format: task.useStretchpitcher ? PlanarMap[task.playFormat] : task.playFormat,
-                channels: task.playChannels
+                channels: task.playChannels,
+                channelMask: speakerMask
               }
             )
+            if (opened < 0) {
+              task.resampler.close()
+              task.resampler = null
+              task.avframePool.release(audioFrame)
+              return opened
+            }
           }
 
           let pcmBuffer = this.avPCMBufferPool.alloc()
@@ -370,6 +386,7 @@ export default class AudioRenderPipeline extends Pipeline {
           if (ret < 0) {
             logger.error(`resample error, ret: ${ret}, taskId: ${task.taskId}`)
             this.avPCMBufferPool.release(pcmBuffer)
+            task.avframePool.release(audioFrame)
             return ret
           }
           if (!task.useStretchpitcher) {
@@ -385,6 +402,10 @@ export default class AudioRenderPipeline extends Pipeline {
           }
         }
         else {
+          if (task.resampler) {
+            task.resampler.close()
+            task.resampler = null
+          }
           let pcmBuffer = this.avPCMBufferPool.alloc()
           if (pcmBuffer.data) {
             avFreep(addressof(pcmBuffer.data[0]))
