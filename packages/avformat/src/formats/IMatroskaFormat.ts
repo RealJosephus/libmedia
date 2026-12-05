@@ -38,6 +38,7 @@ import * as riff from './riff/riff'
 import * as isomTags from './isom/tags'
 
 import { memcpyFromUint8Array, mapUint8Array } from '@libmedia/cheap'
+import { alacDecoderConfig } from './isom/alac'
 
 import {
   AVDisposition,
@@ -343,6 +344,9 @@ export default class IMatroskaFormat extends IFormat {
             codecPrivateData = text.encode(lines.join('\n'))
           }
 
+          if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) {
+            codecPrivateData = alacDecoderConfig(codecPrivateData)
+          }
           stream.codecpar.extradataSize = codecPrivateData.length
           stream.codecpar.extradata = avMalloc(codecPrivateData.length)
           memcpyFromUint8Array(stream.codecpar.extradata, codecPrivateData.length, codecPrivateData)

@@ -51,6 +51,7 @@ import mktag from '../../../function/mktag'
 const AVCodecID2Tag = {
   [AVCodecID.AV_CODEC_ID_H264]: BoxType.AVC1,
   [AVCodecID.AV_CODEC_ID_HEVC]: BoxType.HVC1,
+  [AVCodecID.AV_CODEC_ID_ALAC]: BoxType.ALAC,
   [AVCodecID.AV_CODEC_ID_VVC]: BoxType.VVC1,
   [AVCodecID.AV_CODEC_ID_AV1]: BoxType.AV01,
   [AVCodecID.AV_CODEC_ID_VP9]: BoxType.VP09,
@@ -242,6 +243,16 @@ function writeAudioTagCodecpar(ioWriter: IOWriterSync, stream: AVStream, isobmff
   }
   else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_FLAC) {
     dlfa(ioWriter, stream, isobmffContext)
+  }
+  else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) {
+    const updated = stream.sideData[AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA]
+    if (isobmffContext.fragment && updated) {
+      ioWriter.writeBuffer(updated)
+      delete stream.sideData[AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA]
+    }
+    else if (stream.codecpar.extradata) {
+      ioWriter.writeBuffer(mapUint8Array(stream.codecpar.extradata, reinterpret_cast<size>(stream.codecpar.extradataSize)))
+    }
   }
   else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_OPUS) {
     dops(ioWriter, stream, isobmffContext)

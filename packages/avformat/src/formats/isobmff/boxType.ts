@@ -101,6 +101,7 @@ export const enum BoxType {
   ESDS = 'esds',
   WAVE = 'wave',
   DFLA = 'dfLa',
+  ALAC = 'alac',
   DOPS = 'dOps',
   TREX = 'trex',
   MFHD = 'mfhd',

@@ -9,6 +9,7 @@ export const CodecId2MimeType = {
   [AVCodecID.AV_CODEC_ID_AAC]: 'mp4a.40',
   [AVCodecID.AV_CODEC_ID_VORBIS]: 'vorbis',
   [AVCodecID.AV_CODEC_ID_FLAC]: 'flac',
+  [AVCodecID.AV_CODEC_ID_ALAC]: 'alac',
   [AVCodecID.AV_CODEC_ID_OPUS]: 'opus',
   [AVCodecID.AV_CODEC_ID_PCM_MULAW]: 'ulaw',
   [AVCodecID.AV_CODEC_ID_PCM_ALAW]: 'alaw',

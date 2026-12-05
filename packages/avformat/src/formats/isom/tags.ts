@@ -87,6 +87,7 @@ export const codecIsobmffAudioTags: Record<uint32, AVCodecID> = {
   [mktagle('spex')]: AVCodecID.AV_CODEC_ID_SPEEX,
   [mktagle('SPXN')]: AVCodecID.AV_CODEC_ID_SPEEX,
   [mktagle('fLaC')]: AVCodecID.AV_CODEC_ID_FLAC,
+  [mktagle('alac')]: AVCodecID.AV_CODEC_ID_ALAC,
   [mktagle('Opus')]: AVCodecID.AV_CODEC_ID_OPUS,
 
   [mktagle('alaw')]: AVCodecID.AV_CODEC_ID_PCM_ALAW,

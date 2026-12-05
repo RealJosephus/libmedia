@@ -77,6 +77,7 @@ export const tag2CodecId = {
   [0x6D730055]: AVCodecID.AV_CODEC_ID_MP3,
   [mktag('Opus')]: AVCodecID.AV_CODEC_ID_OPUS,
   [mktag('fLaC')]: AVCodecID.AV_CODEC_ID_FLAC,
+  [mktag('alac')]: AVCodecID.AV_CODEC_ID_ALAC,
   [mktag('spex')]: AVCodecID.AV_CODEC_ID_SPEEX,
   [mktag('SPXN')]: AVCodecID.AV_CODEC_ID_SPEEX,
   [mktag('ac-3')]: AVCodecID.AV_CODEC_ID_AC3,

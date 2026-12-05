@@ -40,6 +40,7 @@ import av1c from './av1c'
 import esds from './esds'
 import wave from './wave'
 import dfla from './dfla'
+import alac from './alac'
 import dops from './dops'
 import colr from './colr'
 import pcmc from './pcmc'
@@ -307,13 +308,18 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
       }
 
       while (ioReader.getPos() < endPos) {
+        const remaining = Number(endPos - ioReader.getPos())
+        if (remaining < 8) {
+          await ioReader.skip(remaining)
+          break
+        }
         const size = await ioReader.readUint32()
         const type = await ioReader.readUint32()
 
-        if (size === 0) {
-          logger.warn('stsd audio invalid box size 0, skip')
+        if (size < 8 || size > remaining) {
+          logger.warn('Invalid child box size in audio sample entry')
           await ioReader.skip(Number(endPos - ioReader.getPos()))
-          continue
+          break
         }
 
         if (type === mktag(BoxType.ESDS)) {
@@ -326,6 +332,9 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
             },
             isobmffContext
           )
+        }
+        else if (type === mktag(BoxType.ALAC)) {
+          await alac(ioReader, stream, { type, size: size - 8 }, isobmffContext)
         }
         else if (type === mktag(BoxType.DFLA)) {
           await dfla(

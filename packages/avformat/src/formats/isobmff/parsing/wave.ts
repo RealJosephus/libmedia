@@ -27,6 +27,7 @@ import type { Atom, IsobmffContext } from '../type'
 import mktag from '../../../function/mktag'
 import { BoxType } from '../boxType'
 import esds from './esds'
+import alac from './alac'
 import { logger } from '@libmedia/common'
 import { type IOReader } from '@libmedia/common/io'
 import { type AVStream } from '@libmedia/avutil'
@@ -38,13 +39,18 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
   const endPos = now + static_cast<int64>(atom.size)
 
   while (ioReader.getPos() < endPos) {
+    const remaining = Number(endPos - ioReader.getPos())
+    if (remaining < 8) {
+      await ioReader.skip(remaining)
+      break
+    }
     const size = await ioReader.readUint32()
     const type = await ioReader.readUint32()
 
-    if (size === 0) {
-      logger.warn('wave invalid box size 0, skip')
+    if (size < 8 || size > remaining) {
+      logger.warn('Invalid child box size in wave atom')
       await ioReader.skip(Number(endPos - ioReader.getPos()))
-      continue
+      break
     }
 
     if (type === mktag(BoxType.ESDS)) {
@@ -57,6 +63,9 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
         },
         isobmffContext
       )
+    }
+    else if (type === mktag(BoxType.ALAC)) {
+      await alac(ioReader, stream, { type, size: size - 8 }, isobmffContext)
     }
     else {
       await ioReader.skip(Math.min(size - 8, Number(endPos - ioReader.getPos())))

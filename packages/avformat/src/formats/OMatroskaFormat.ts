@@ -25,6 +25,7 @@
 
 import type { AVOFormatContext } from '../AVFormatContext'
 import OFormat from './OFormat'
+import { alacMagicCookie } from './isom/alac'
 import type { Attachment, ChapterAtom, OMatroskaContext, TrackEntry } from './matroska/type'
 import * as omatroska from './matroska/omatroska'
 import { EBMLId, MATROSKABlockAddIdType, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
@@ -308,10 +309,12 @@ export default class OMatroskaFormat extends OFormat {
         }
         track.number = stream.index + 1
         if (stream.codecpar.extradata) {
+          let data: Uint8Array = mapUint8Array(stream.codecpar.extradata, reinterpret_cast<size>(stream.codecpar.extradataSize)).slice()
+          if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) data = alacMagicCookie(data)
           track.codecPrivate = {
-            data: mapUint8Array(stream.codecpar.extradata, reinterpret_cast<size>(stream.codecpar.extradataSize)).slice(),
+            data,
             pos: -1n,
-            size: static_cast<int64>(stream.codecpar.extradataSize)
+            size: static_cast<int64>(data.length)
           }
         }
         if (stream.metadata[AVStreamMetadataKey.LANGUAGE]) {
@@ -607,10 +610,12 @@ export default class OMatroskaFormat extends OFormat {
     if (!track.codecPrivate) {
       let element = getAVPacketSideData(avpacket, AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA)
       if (element) {
+        let data: Uint8Array = mapUint8Array(element.data, element.size).slice()
+        if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) data = alacMagicCookie(data)
         track.codecPrivate = {
-          data: mapUint8Array(element.data, element.size).slice(),
+          data,
           pos: -1n,
-          size: static_cast<int64>(element.size)
+          size: static_cast<int64>(data.length)
         }
       }
     }
