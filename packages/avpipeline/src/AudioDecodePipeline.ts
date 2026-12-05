@@ -41,6 +41,7 @@ import {
   freeCodecParameters,
   errorType,
   audioData2AVFrame,
+  AVCodecID,
   AVCodecParameters,
   type AVPacketPool,
   type AVPacketRef,
@@ -50,6 +51,7 @@ import {
 
 import {
   isPointer,
+  config as cheapConfig,
   type WebAssemblyResource,
   type Mutex,
   type List
@@ -142,8 +144,13 @@ export default class AudioDecodePipeline extends Pipeline {
     })
   }
 
-  private async pullAVPacketInternal(task: SelfTask, leftIPCPort: IPCPort) {
-    const result = await leftIPCPort.request<pointer<AVPacketRef> | AVPacketSerialize>('pull')
+  private async pullAVPacketInternal(task: SelfTask, leftIPCPort: IPCPort, clocked: boolean) {
+    const batchAudio = clocked && cheapConfig.USE_THREADS
+      && (task.parameters.codecId === AVCodecID.AV_CODEC_ID_TRUEHD || task.parameters.codecId === AVCodecID.AV_CODEC_ID_MLP)
+    const result = await leftIPCPort.request<pointer<AVPacketRef> | pointer<AVPacketRef>[] | AVPacketSerialize>(
+      'pull', batchAudio ? { batchAudio: true } : undefined
+    )
+    if (Array.isArray(result)) return result
     if (is.number(result) || isPointer(result)) {
       return result as pointer<AVPacketRef>
     }
@@ -151,6 +158,15 @@ export default class AudioDecodePipeline extends Pipeline {
       const avpacket = task.avpacketPool.alloc()
       unserializeAVPacket(result, avpacket)
       return avpacket
+    }
+  }
+
+  private decodePacket(task: SelfTask, packet: pointer<AVPacketRef>) {
+    const ret = task.decoder.decode(packet)
+    task.avpacketPool.release(packet)
+    if (ret < 0) {
+      task.stats.audioDecodeErrorPacketCount++
+      logger.error(`audio decode error, taskId: ${task.taskId}, ret: ${ret}`)
     }
   }
 
@@ -208,9 +224,13 @@ export default class AudioDecodePipeline extends Pipeline {
               }
 
               task.lastDecodeTimestamp = getTimestamp()
-              const avpacket = await this.pullAVPacketInternal(task, leftIPCPort)
+              const avpacket = await this.pullAVPacketInternal(task, leftIPCPort, !!request.params?.clocked)
 
-              if (avpacket === IOError.END) {
+              if (Array.isArray(avpacket)) {
+                for (const packet of avpacket) this.decodePacket(task, packet)
+                continue
+              }
+              else if (avpacket === IOError.END) {
                 await task.decoder.flush()
                 task.inputEnd = true
                 if (frameCaches.length) {
@@ -225,15 +245,7 @@ export default class AudioDecodePipeline extends Pipeline {
                 }
               }
               else if (avpacket > 0) {
-
-                const ret = task.decoder.decode(avpacket)
-
-                task.avpacketPool.release(avpacket)
-
-                if (ret < 0) {
-                  task.stats.audioDecodeErrorPacketCount++
-                  logger.error(`audio decode error, taskId: ${options.taskId}, ret: ${ret}`)
-                }
+                this.decodePacket(task, avpacket)
                 continue
               }
               else {

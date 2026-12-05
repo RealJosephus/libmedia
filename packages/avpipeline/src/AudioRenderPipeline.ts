@@ -251,7 +251,7 @@ export default class AudioRenderPipeline extends Pipeline {
         task.paddingAVFrame = nullptr
       }
       else {
-        audioFrame = await task.leftIPCPort.request<pointer<AVFrameRef>>('pull')
+        audioFrame = await task.leftIPCPort.request<pointer<AVFrameRef>>('pull', task.trackOutputClock ? { clocked: true } : undefined)
       }
 
       if (audioFrame === IOError.END) {

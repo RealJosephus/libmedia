@@ -116,6 +116,7 @@ import type { IMatroskaFormatOptions } from '@libmedia/avformat/IMatroskaFormat'
 import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
 import PrefetchBudget from './PrefetchBudget'
+import takeAudioPacketBatch from './takeAudioPacketBatch'
 import { Allocator } from '@libmedia/cheap/internal'
 
 import type { Data } from '@libmedia/common'
@@ -673,6 +674,18 @@ export default class DemuxPipeline extends Pipeline {
           case 'pull': {
             const cacheAVPackets = task.cacheAVPackets.get(ipcPort.streamIndex)
             if (cacheAVPackets.length) {
+              if (request.params?.batchAudio && cheapConfig.USE_THREADS && ipcPort.streamIndex >= 0
+                && task.formatContext.streams[ipcPort.streamIndex].codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {
+                const batch = takeAudioPacketBatch(cacheAVPackets)
+                if (batch) {
+                  if (task.stats !== nullptr) {
+                    task.stats.audioPacketQueueLength -= batch.length
+                    task.stats.audioPacketBatches++
+                  }
+                  ipcPort.reply(request, batch)
+                  break
+                }
+              }
               const avpacket = cacheAVPackets.shift()
               if (task.stats !== nullptr && avpacket > 0) {
                 if (task.formatContext.streams[avpacket.streamIndex].codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {

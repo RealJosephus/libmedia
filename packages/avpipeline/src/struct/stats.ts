@@ -275,4 +275,6 @@ export default class Stats {
    * 下一个视频帧播放时间戳
    */
   videoNextTime: int64
+  /** Number of shared-memory replies containing multiple buffered audio packets. */
+  audioPacketBatches: int32
 }
