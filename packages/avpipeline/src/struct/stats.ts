@@ -277,4 +277,6 @@ export default class Stats {
   videoNextTime: int64
   /** Number of shared-memory replies containing multiple buffered audio packets. */
   audioPacketBatches: int32
+  /** Number of shared-memory replies containing multiple already decoded audio frames. */
+  audioFrameBatches: int32
 }

@@ -55,6 +55,7 @@ import {
 } from '@libmedia/avutil/internal'
 
 import {
+  config as cheapConfig,
   type WebAssemblyResource,
   type Mutex,
   type List,
@@ -91,6 +92,7 @@ import {
 
 import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
+import AudioFrameReader from './AudioFrameReader'
 
 import type { Timeout } from '@libmedia/common'
 
@@ -127,6 +129,7 @@ export interface AudioRenderTaskOptions extends TaskOptions {
 
 type SelfTask = AudioRenderTaskOptions & {
   leftIPCPort: IPCPort
+  frameReader?: AudioFrameReader<pointer<AVFrameRef>>
   rightIPCPort: IPCPort
   controlIPCPort: IPCPort
   resamplerResource: WebAssemblyResource
@@ -190,15 +193,26 @@ export default class AudioRenderPipeline extends Pipeline {
     this.avPCMBufferPool = new AVPCMBufferPoolImpl(this.avPCMBufferList, addressof(this.avPCMBufferListMutex))
   }
 
+  private readFrame(task: SelfTask, clocked = false) {
+    if (task.frameReader) return task.frameReader.read(clocked)
+    return task.leftIPCPort.request<pointer<AVFrameRef>>('pull')
+  }
+
   private async createTask(options: AudioRenderTaskOptions): Promise<number> {
     const speakerMask = webAudioSpeakerMask(options.playChannels)
     const leftIPCPort = new IPCPort(options.leftPort)
     const rightIPCPort = new IPCPort(options.rightPort)
     const controlIPCPort = new IPCPort(options.controlPort)
+    const avframePool = new AVFramePoolImpl(accessof(options.avframeList), options.avframeListMutex)
 
     const task: SelfTask = {
       ...options,
       leftIPCPort,
+      frameReader: options.trackOutputClock && cheapConfig.USE_THREADS
+        ? new AudioFrameReader<pointer<AVFrameRef>>(
+          clocked => leftIPCPort.request('pull', clocked ? { clocked: true } : undefined),
+          () => leftIPCPort.request('cancelPull'), frame => avframePool.release(frame), IOError.AGAIN as pointer<AVFrameRef>
+        ) : undefined,
       rightIPCPort,
       controlIPCPort,
       resamplerResource: await compileResource(options.resamplerResource),
@@ -238,7 +252,7 @@ export default class AudioRenderPipeline extends Pipeline {
 
       lastRenderTimestamp: 0,
 
-      avframePool: new AVFramePoolImpl(accessof(options.avframeList), options.avframeListMutex),
+      avframePool,
 
       outputInterleavedData: nullptr,
       outputInterleavedSize: 0
@@ -251,7 +265,7 @@ export default class AudioRenderPipeline extends Pipeline {
         task.paddingAVFrame = nullptr
       }
       else {
-        audioFrame = await task.leftIPCPort.request<pointer<AVFrameRef>>('pull', task.trackOutputClock ? { clocked: true } : undefined)
+        audioFrame = await this.readFrame(task, true)
       }
 
       if (audioFrame === IOError.END) {
@@ -814,6 +828,11 @@ export default class AudioRenderPipeline extends Pipeline {
       }
 
       task.seeking = true
+      await task.frameReader?.reset()
+      if (task.paddingAVFrame) {
+        task.avframePool.release(task.paddingAVFrame)
+        task.paddingAVFrame = nullptr
+      }
 
       if (task.stretchpitcher) {
         task.stretchpitcher.clear()
@@ -863,7 +882,7 @@ export default class AudioRenderPipeline extends Pipeline {
           }
         }
 
-        let audioFrame = await task.leftIPCPort.request<pointer<AVFrameRef>>('pull')
+        let audioFrame = await this.readFrame(task)
 
         if (audioFrame < 0) {
           logger.warn(`pull audio frame end after seek, taskId: ${taskId}`)
@@ -873,6 +892,7 @@ export default class AudioRenderPipeline extends Pipeline {
 
         if (timestamp < 0n) {
           logger.info(`use the first audio frame because of the seek time${timestamp} < 0`)
+          task.paddingAVFrame = audioFrame
           break
         }
 
@@ -1013,20 +1033,20 @@ export default class AudioRenderPipeline extends Pipeline {
 
   private async fakePlayNext(task: SelfTask) {
 
-    const audioFrame = task.paddingAVFrame || await task.leftIPCPort.request<pointer<AVFrameRef>>('pull')
-
+    const padding = task.paddingAVFrame
     task.paddingAVFrame = nullptr
+    const audioFrame = padding || await this.readFrame(task)
+
+    if (!task.fakePlay || task.pausing || task.seeking || task.stopping || audioFrame === IOError.AGAIN) {
+      if (audioFrame > 0) task.avframePool.release(audioFrame)
+      return
+    }
 
     if (audioFrame < 0) {
       task.ended = true
 
       logger.info(`audio fake render ended, taskId: ${task.taskId}`)
       task.controlIPCPort.notify('ended')
-      return
-    }
-
-    if (!task.fakePlay || task.pausing) {
-      task.avframePool.release(audioFrame)
       return
     }
 
@@ -1158,6 +1178,8 @@ export default class AudioRenderPipeline extends Pipeline {
     const task = this.tasks.get(taskId)
     if (task) {
       this.clearFakePlayTimer(task)
+      task.stopping = true
+      await task.frameReader?.reset(true)
       if (task.resampler) {
         task.resampler.close()
       }
