@@ -2296,6 +2296,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private async playUseDecoder(options: AVPlayerPlayOptions, requestedAudio?: AVStreamInterface) {
+    const hints = navigator as Navigator & { deviceMemory?: number, userAgentData?: { mobile?: boolean, platform?: string } }
+    const limitVideoFrames = 'standalone' in hints || (hints.deviceMemory > 0 && hints.deviceMemory <= 4)
+      || hints.userAgentData?.platform === 'Android' || hints.userAgentData?.mobile === true
 
     let audioStartTime: int64 = 0n
     let videoStartTime: int64 = 0n
@@ -2357,6 +2360,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
             && !!this.options.enableWebCodecs
             && !(videoStream.disposition & AVDisposition.ATTACHED_PIC),
           preferLatency: this.isLive(),
+          limitVideoFrames,
           keepAlpha: true
         })
 
@@ -2499,6 +2503,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           leftPort: this.videoDecoder2VideoRenderChannel.port2,
           controlPort: this.controller.getVideoRenderControlPort(),
           canvas,
+          limitVideoFrames,
           renderMode: this.renderMode,
           renderRotate: this.renderRotate,
           flipHorizontal: this.flipHorizontal,

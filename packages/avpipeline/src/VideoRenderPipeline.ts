@@ -120,6 +120,7 @@ enum AdjustStatus {
 let disableWebGPU = false
 
 export interface VideoRenderTaskOptions extends TaskOptions {
+  limitVideoFrames?: boolean
   canvas: HTMLCanvasElement | OffscreenCanvas | WritableStream<VideoFrame>
   renderMode: RenderMode
   renderRotate: double
@@ -268,7 +269,13 @@ export default class VideoRenderPipeline extends Pipeline {
   }
 
   private async pullFrame(task: SelfTask) {
-    const frame = await task.leftIPCPort.request<pointer<AVFrameRef> | VideoFrame | { ref: VideoFrame, alpha?: VideoFrame, realColorSpace?: VideoColorSpaceInit }>('pull')
+    let heldVideoFrames = 0
+    if (task.limitVideoFrames) {
+      for (const held of new Set([task.backFrame, task.frontFrame, task.renderFrame])) {
+        if (held && !isPointer(held) && held.codedWidth) heldVideoFrames += isAlphaVideoFrame(held) ? 2 : 1
+      }
+    }
+    const frame = await task.leftIPCPort.request<pointer<AVFrameRef> | VideoFrame | { ref: VideoFrame, alpha?: VideoFrame, realColorSpace?: VideoColorSpaceInit }>('pull', { heldVideoFrames })
     if (is.number(frame) || isPointer(frame) || frame instanceof VideoFrame) {
       return frame as (pointer<AVFrameRef> | VideoFrame)
     }
