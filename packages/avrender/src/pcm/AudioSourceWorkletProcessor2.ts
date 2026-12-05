@@ -81,6 +81,8 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
 
           await initThread({
             memory,
+            heapInitial: request.params.heapInitial,
+            heapMaximum: request.params.heapMaximum,
             disableAsm: true
           })
 

@@ -2610,6 +2610,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       )
 
       await this.audioSourceNode.request('init', {
+        heapInitial: cheapConfig.HEAP_INITIAL,
+        heapMaximum: cheapConfig.HEAP_MAXIMUM,
         memory: defined(ENABLE_THREADS)
           && cheapConfig.USE_THREADS
           && (!browser.safari || browser.checkVersion(browser.version, '16.1', true))

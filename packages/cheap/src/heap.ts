@@ -7,6 +7,7 @@ import { SELF } from '@libmedia/common/constant'
 import type { AtomicsBuffer } from './typedef'
 import { CTypeEnum } from './typedef'
 import * as config from './config'
+import { reserveHeap } from './heapBudget'
 import * as staticData from './staticData'
 import initAtomics from './thread/atomicsImpl'
 import * as memoryAsm from './asm/memory'
@@ -245,12 +246,17 @@ export function allocThreadId() {
  */
 export async function initThread(options: {
   memory: WebAssembly.Memory
+  heapInitial?: number
+  heapMaximum?: number
   stackPointer?: pointer<void>
   stackSize?: int32
   name?: string
   disableAsm?: boolean
   id?: int32
 }) {
+  if (options.heapMaximum !== undefined) {
+    config.setHeapLimits(options.heapInitial ?? config.HEAP_INITIAL, options.heapMaximum)
+  }
   initView()
   if (!defined(WASM_64)) {
     initCtypeEnumImpl(
@@ -388,15 +394,23 @@ export function initMain() {
     initAtomics(getAtomicsBuffer)
   }
 
-  Memory = SELF.CHeap?.Memory ? SELF.CHeap.Memory : new WebAssembly.Memory({
-    initial: reinterpret_cast<size>(config.HEAP_INITIAL),
-    maximum: reinterpret_cast<size>(config.HEAP_MAXIMUM),
-    shared: config.USE_THREADS,
-    // @ts-ignore
-    address: defined(WASM_64) ? 'i64' : 'i32',
-    // @ts-ignore
-    index: defined(WASM_64) ? 'i64' : 'i32'
-  })
+  if (SELF.CHeap?.Memory) {
+    Memory = SELF.CHeap.Memory
+    if (SELF.CHeap.Config) config.setHeapLimits(SELF.CHeap.Config.HEAP_INITIAL, SELF.CHeap.Config.HEAP_MAXIMUM)
+  }
+  else {
+    const reservation = reserveHeap(config.HEAP_INITIAL, config.HEAP_LIMITS, maximum => new WebAssembly.Memory({
+      initial: reinterpret_cast<size>(config.HEAP_INITIAL),
+      maximum: reinterpret_cast<size>(maximum as uint32),
+      shared: config.USE_THREADS,
+      // @ts-ignore
+      address: defined(WASM_64) ? 'i64' : 'i32',
+      // @ts-ignore
+      index: defined(WASM_64) ? 'i64' : 'i32'
+    }))
+    Memory = reservation.memory
+    config.setHeapLimits(config.HEAP_INITIAL, reservation.maximum)
+  }
 
   if (!defined(DEBUG) && defined(ENABLE_THREADS) || defined(WASM_64)) {
     if (defined(ENV_NODE)) {

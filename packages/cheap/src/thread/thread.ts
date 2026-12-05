@@ -170,8 +170,8 @@ export function createThreadFromClass<T, U extends any[]>(
           })
           const source = `
             self.CHEAP_DISABLE_THREAD = ${(SELF as any).CHEAP_DISABLE_THREAD}
-            self.CHEAP_HEAP_INITIAL = ${(SELF as any).CHEAP_HEAP_INITIAL}
-            self.CHEAP_HEAP_MAXIMUM = ${(SELF as any).CHEAP_HEAP_MAXIMUM}
+            self.CHEAP_HEAP_INITIAL = ${config.HEAP_INITIAL}
+            self.CHEAP_HEAP_MAXIMUM = ${config.HEAP_MAXIMUM}
             ${(SELF as any).CHEAP_POLYFILL_URL ? `self.CHEAP_POLYFILL_URL = '${(SELF as any).CHEAP_POLYFILL_URL}'` : ''}
             ${!defined(ENV_NODE) && (SELF as any).CHEAP_POLYFILL_URL ? `importScripts('${(SELF as any).CHEAP_POLYFILL_URL}');` : '' }
             ${module}
@@ -296,6 +296,8 @@ export function createThreadFromClass<T, U extends any[]>(
           type: 'init',
           data: {
             memory: config.USE_THREADS ? Memory : null,
+            heapInitial: config.HEAP_INITIAL,
+            heapMaximum: config.HEAP_MAXIMUM,
             name: options.name || entity.name,
             stackPointer,
             stackSize: options.stackSize ?? config.STACK_SIZE
@@ -429,8 +431,8 @@ export function createThreadFromFunction<T extends any[], U extends any>(
 
           const source = `
             self.CHEAP_DISABLE_THREAD = ${(SELF as any).CHEAP_DISABLE_THREAD}
-            self.CHEAP_HEAP_INITIAL = ${(SELF as any).CHEAP_HEAP_INITIAL}
-            self.CHEAP_HEAP_MAXIMUM = ${(SELF as any).CHEAP_HEAP_MAXIMUM}
+            self.CHEAP_HEAP_INITIAL = ${config.HEAP_INITIAL}
+            self.CHEAP_HEAP_MAXIMUM = ${config.HEAP_MAXIMUM}
             ${(SELF as any).CHEAP_POLYFILL_URL ? `self.CHEAP_POLYFILL_URL = '${(SELF as any).CHEAP_POLYFILL_URL}'` : ''}
             ${!defined(ENV_NODE) && (SELF as any).CHEAP_POLYFILL_URL ? `importScripts('${(SELF as any).CHEAP_POLYFILL_URL}');` : '' }
             ${module}
@@ -517,6 +519,8 @@ export function createThreadFromFunction<T extends any[], U extends any>(
           type: 'init',
           data: {
             memory: config.USE_THREADS ? Memory : null,
+            heapInitial: config.HEAP_INITIAL,
+            heapMaximum: config.HEAP_MAXIMUM,
             name: options.name || entity.name,
             stackPointer,
             stackSize: options.stackSize ?? config.STACK_SIZE
@@ -607,8 +611,8 @@ export function createThreadFromModule<T extends Object>(
 
           const source = `
             self.CHEAP_DISABLE_THREAD = ${(SELF as any).CHEAP_DISABLE_THREAD}
-            self.CHEAP_HEAP_INITIAL = ${(SELF as any).CHEAP_HEAP_INITIAL}
-            self.CHEAP_HEAP_MAXIMUM = ${(SELF as any).CHEAP_HEAP_MAXIMUM}
+            self.CHEAP_HEAP_INITIAL = ${config.HEAP_INITIAL}
+            self.CHEAP_HEAP_MAXIMUM = ${config.HEAP_MAXIMUM}
             ${(SELF as any).CHEAP_POLYFILL_URL ? `self.CHEAP_POLYFILL_URL = '${(SELF as any).CHEAP_POLYFILL_URL}'` : ''}
             ${!defined(ENV_NODE) && (SELF as any).CHEAP_POLYFILL_URL ? `importScripts('${(SELF as any).CHEAP_POLYFILL_URL}');` : '' }
             ${module}
@@ -728,6 +732,8 @@ export function createThreadFromModule<T extends Object>(
           type: 'init',
           data: {
             memory: config.USE_THREADS ? Memory : null,
+            heapInitial: config.HEAP_INITIAL,
+            heapMaximum: config.HEAP_MAXIMUM,
             name: options.name || moduleName,
             stackPointer,
             stackSize: options.stackSize ?? config.STACK_SIZE

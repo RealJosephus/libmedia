@@ -69,6 +69,7 @@ import {
   type WebAssemblyResource,
   type Mutex,
   type List,
+  config as cheapConfig,
   memcpy
 } from '@libmedia/cheap'
 
@@ -593,7 +594,7 @@ export default class VideoDecodePipeline extends Pipeline {
             threadCount = 8
           }
         }
-        threadCount = Math.min(threadCount, navigator.hardwareConcurrency)
+        threadCount = cheapConfig.decoderThreadCount(threadCount, navigator.hardwareConcurrency, cheapConfig.HEAP_MAXIMUM)
       }
 
       logger.debug(`open software(${task.softwareDecoder instanceof WebVideoDecoder ? 'webcodecs' : 'wasm'}) decoder`)

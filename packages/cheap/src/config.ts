@@ -1,5 +1,8 @@
 import { SELF } from '@libmedia/common/constant'
-import { support, browser, os } from '@libmedia/common'
+import { support } from '@libmedia/common'
+import { browserHeapLimits, decoderThreadCount } from './heapBudget'
+
+export { decoderThreadCount }
 
 const ENV: {
   CHEAP_DISABLE_THREAD: boolean
@@ -31,19 +34,14 @@ export const HEAP_OFFSET = 1024
 /**
  * 堆初始大小
  */
-export const HEAP_INITIAL: uint32 = (ENV.CHEAP_HEAP_INITIAL ?? defined(CHEAP_HEAP_INITIAL))
+export let HEAP_INITIAL: uint32 = Number(ENV.CHEAP_HEAP_INITIAL ?? defined(CHEAP_HEAP_INITIAL))
 
-/**
- * 堆最大大小
- * ios safari 16 以下 对最大值有限制，太大分配不出来
- */
-export const HEAP_MAXIMUM: uint32 = ENV.CHEAP_HEAP_MAXIMUM
-  ?? (USE_THREADS && (os.ios && !browser.checkVersion(os.version, '17', true))
-    ? 8192
-    : (defined(WASM_64)
-      // 64 位最大 16GB
-      ? 262144
-      // 32 位最大 4GB
-      : 65536
-    )
-  )
+export const HEAP_LIMITS = ENV.CHEAP_HEAP_MAXIMUM != null ? [Number(ENV.CHEAP_HEAP_MAXIMUM)]
+  : defined(ENV_NODE) ? [defined(WASM_64) ? 262144 : 65536] : browserHeapLimits(SELF.navigator)
+
+export let HEAP_MAXIMUM: uint32 = HEAP_LIMITS[0]
+
+export function setHeapLimits(initial: uint32, maximum: uint32) {
+  HEAP_INITIAL = initial
+  HEAP_MAXIMUM = maximum
+}

@@ -512,8 +512,8 @@ export default class WebAssemblyRunner {
         source = `
           ${staticImport}
           var self = typeof self !== 'undefined' ? self : (typeof globalThis !== 'undefined' ? globalThis : window)
-          self.CHEAP_HEAP_INITIAL = ${(SELF as any).CHEAP_HEAP_INITIAL}
-          self.CHEAP_HEAP_MAXIMUM = ${(SELF as any).CHEAP_HEAP_MAXIMUM}
+          self.CHEAP_HEAP_INITIAL = ${config.HEAP_INITIAL}
+          self.CHEAP_HEAP_MAXIMUM = ${config.HEAP_MAXIMUM}
 
           self.imports = {env:{}};
           ${cheapPolyfillUrl}
