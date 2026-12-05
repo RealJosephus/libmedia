@@ -5,8 +5,9 @@ import { browserHeapLimits, decoderThreadCount, reserveHeap } from '../packages/
 test('heap budgets follow exposed memory and platform features independently of touch input', () => {
   const mac = { platform: 'MacIntel', maxTouchPoints: 10 }
   assert.deepEqual(browserHeapLimits(mac), [32768, 16384, 8192])
-  assert.deepEqual(browserHeapLimits({ ...mac, standalone: false }), [16384, 8192])
-  assert.deepEqual(browserHeapLimits(Object.create({ standalone: true })), [16384, 8192])
+  assert.deepEqual(browserHeapLimits({ ...mac, standalone: false }, {}), [32768, 16384, 8192])
+  assert.deepEqual(browserHeapLimits({ ...mac, standalone: false }, { orientation: 0 }), [16384, 8192])
+  assert.deepEqual(browserHeapLimits(Object.create({ standalone: true }), Object.create({ orientation: 90 })), [16384, 8192])
   assert.deepEqual(browserHeapLimits({ deviceMemory: 4 }), [16384, 8192])
   assert.deepEqual(browserHeapLimits({ deviceMemory: 2 }), [8192])
   assert.deepEqual(browserHeapLimits({ deviceMemory: 0 }), browserHeapLimits())

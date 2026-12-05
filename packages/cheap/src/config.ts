@@ -3,6 +3,7 @@ import { support } from '@libmedia/common'
 import { browserHeapLimits, decoderThreadCount } from './heapBudget'
 
 export { decoderThreadCount }
+export { hasMobileWebKitFeatures } from './heapBudget'
 
 const ENV: {
   CHEAP_DISABLE_THREAD: boolean
@@ -37,7 +38,7 @@ export const HEAP_OFFSET = 1024
 export let HEAP_INITIAL: uint32 = Number(ENV.CHEAP_HEAP_INITIAL ?? defined(CHEAP_HEAP_INITIAL))
 
 export const HEAP_LIMITS = ENV.CHEAP_HEAP_MAXIMUM != null ? [Number(ENV.CHEAP_HEAP_MAXIMUM)]
-  : defined(ENV_NODE) ? [defined(WASM_64) ? 262144 : 65536] : browserHeapLimits(SELF.navigator)
+  : defined(ENV_NODE) ? [defined(WASM_64) ? 262144 : 65536] : browserHeapLimits(SELF.navigator, SELF)
 
 export let HEAP_MAXIMUM: uint32 = HEAP_LIMITS[0]
 

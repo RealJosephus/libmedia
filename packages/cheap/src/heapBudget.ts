@@ -1,9 +1,14 @@
 const gibibytePages = 16384
 
-export function browserHeapLimits(features?: object): number[] {
+export function hasMobileWebKitFeatures(features?: object, scope?: object) {
+  // WebKit exposes navigator.standalone on macOS too. The legacy Window orientation IDL is mobile-only.
+  return !!(features && 'standalone' in features && scope && 'orientation' in scope)
+}
+
+export function browserHeapLimits(features?: object, scope?: object): number[] {
   const memory = features && 'deviceMemory' in features ? Number(features.deviceMemory) : 0
   if (memory > 0 && memory <= 2) return [gibibytePages / 2]
-  if ((memory > 0 && memory <= 4) || (features && 'standalone' in features)) {
+  if ((memory > 0 && memory <= 4) || hasMobileWebKitFeatures(features, scope)) {
     return [gibibytePages, gibibytePages / 2]
   }
   return [2 * gibibytePages, gibibytePages, gibibytePages / 2]
