@@ -72,6 +72,7 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
     this.ipcPort.on(REQUEST, async (request: RpcMessage) => {
       switch (request.method) {
         case 'init': {
+          this.trackOutputClock = !!request.params?.trackOutputClock
           const { memory, bufferLength } = request.params
 
           if (request.params.bufferLength) {
@@ -110,7 +111,7 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
           if (ret < 0) {
             this.ended = true
             this.frontBuffered = false
-            this.backBufferOffset === BUFFER_LENGTH
+            this.backBufferOffset = BUFFER_LENGTH
           }
           else {
             ret = await this.pullIPC.request<number>('pull', {
@@ -182,6 +183,7 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
             })
           }
 
+          this.interruptClock()
           this.freeBuffer(this.backBuffer)
           this.freeBuffer(this.frontBuffer)
           this.backBuffer = nullptr
@@ -195,12 +197,14 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
         }
 
         case 'clear': {
+          this.interruptClock()
           this.backBufferOffset = BUFFER_LENGTH
           this.ipcPort.reply(request)
           break
         }
 
         case 'pause': {
+          this.interruptClock()
           this.pause = true
           this.ipcPort.reply(request)
           break
@@ -305,6 +309,9 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
           ),
           0
         )
+      }
+      if (this.trackOutputClock && (this.backBufferOffset === 0 || this.clockInterrupted)) {
+        this.reportClock(Number(this.backBuffer.timestamp) / 1000000, this.backBuffer.duration, this.backBufferOffset * 128)
       }
       this.backBufferOffset++
 

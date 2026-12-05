@@ -31,9 +31,14 @@ import {
   IPCPort
 } from '@libmedia/common/network'
 
+declare const currentTime: number
+declare const sampleRate: number
+
 export default abstract class AudioWorkletProcessorBase extends AudioWorkletProcessor {
 
   protected ipcPort: IPCPort
+  protected trackOutputClock = false
+  protected clockInterrupted = false
 
   constructor() {
     super()
@@ -46,5 +51,20 @@ export default abstract class AudioWorkletProcessorBase extends AudioWorkletProc
 
   public notify(method: string, params?: Data, transfer?: any[]) {
     this.ipcPort.notify(method, params, transfer)
+  }
+
+  protected interruptClock() {
+    if (this.trackOutputClock) {
+      this.clockInterrupted = true
+      this.ipcPort.notify('outputClock', { contextTime: currentTime, mediaTime: 0, duration: 0 })
+    }
+  }
+
+  protected reportClock(mediaTime: number, duration: number, sampleOffset: number) {
+    const offset = sampleOffset / sampleRate
+    this.clockInterrupted = false
+    if (duration > offset) {
+      this.ipcPort.notify('outputClock', { contextTime: currentTime, mediaTime: mediaTime + offset, duration: duration - offset })
+    }
   }
 }

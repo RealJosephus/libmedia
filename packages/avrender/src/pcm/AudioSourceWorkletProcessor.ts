@@ -41,12 +41,22 @@ let BUFFER_LENGTH = (os.windows || os.mac || os.linux) ? 10 : 20
 
 declare const currentTime: number
 
+interface PCMBlock {
+  planes: Float32Array[]
+  mediaTime: number
+  duration: number
+}
+
+function emptyBlock(): PCMBlock {
+  return { planes: [], mediaTime: 0, duration: 0 }
+}
+
 export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBase {
 
   private pullIPC: IPCPort
 
-  private frontBuffer: Float32Array[]
-  private backBuffer: Float32Array[]
+  private frontBuffer: PCMBlock
+  private backBuffer: PCMBlock
   private channels: int32
 
   private backBufferOffset: int32
@@ -66,6 +76,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
     this.ipcPort.on(REQUEST, async (request: RpcMessage) => {
       switch (request.method) {
         case 'init': {
+          this.trackOutputClock = !!request.params?.trackOutputClock
           if (request.params && request.params.bufferLength) {
             BUFFER_LENGTH = request.params.bufferLength
           }
@@ -87,18 +98,18 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
           this.stopped = false
           this.lastStutterTimestamp = currentTime
 
-          const backBuffer = []
-          const frontBuffer = []
+          const backBuffer = emptyBlock()
+          const frontBuffer = emptyBlock()
 
           await this.pull(backBuffer)
-          if (!backBuffer.length) {
+          if (!backBuffer.planes.length) {
             this.ended = true
             this.frontBuffered = false
             this.backBufferOffset = BUFFER_LENGTH
           }
           else {
             await this.pull(frontBuffer)
-            if (!frontBuffer.length) {
+            if (!frontBuffer.planes.length) {
               this.ended = true
               this.frontBuffered = false
             }
@@ -127,18 +138,18 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
           this.stopped = false
           this.lastStutterTimestamp = currentTime
 
-          const backBuffer = []
-          const frontBuffer = []
+          const backBuffer = emptyBlock()
+          const frontBuffer = emptyBlock()
 
           await this.pull(backBuffer)
-          if (!backBuffer.length) {
+          if (!backBuffer.planes.length) {
             this.ended = true
             this.frontBuffered = false
-            this.backBufferOffset === BUFFER_LENGTH
+            this.backBufferOffset = BUFFER_LENGTH
           }
           else {
             await this.pull(frontBuffer)
-            if (!frontBuffer.length) {
+            if (!frontBuffer.planes.length) {
               this.ended = true
               this.frontBuffered = false
             }
@@ -153,6 +164,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
         }
 
         case 'clear': {
+          this.interruptClock()
           this.backBufferOffset = BUFFER_LENGTH
           this.ipcPort.reply(request)
           break
@@ -166,6 +178,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
             })
           }
 
+          this.interruptClock()
           this.stopped = true
           this.pullIPC.destroy()
 
@@ -175,6 +188,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
         }
 
         case 'pause': {
+          this.interruptClock()
           this.pause = true
           this.ipcPort.reply(request)
           break
@@ -189,17 +203,22 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
     })
   }
 
-  private async pull(data: Float32Array[]) {
-    const buffer: ArrayBuffer | number = await this.pullIPC.request('pullBuffer', {
-      nbSamples: BUFFER_LENGTH * 128
+  private async pull(block: PCMBlock) {
+    const packet: ArrayBuffer | number | { buffer: ArrayBuffer, mediaTime: number, duration: number } = await this.pullIPC.request('pullBuffer', {
+      nbSamples: BUFFER_LENGTH * 128,
+      withTimestamp: this.trackOutputClock
     })
-    if (is.number(buffer)) {
+    if (is.number(packet)) {
       this.ended = true
     }
     else {
-      const float = new Float32Array(buffer)
+      const float = new Float32Array(packet instanceof ArrayBuffer ? packet : packet.buffer)
+      if (!(packet instanceof ArrayBuffer)) {
+        block.mediaTime = packet.mediaTime
+        block.duration = packet.duration
+      }
       for (let i = 0; i < this.channels; i++) {
-        data[i] = float.subarray(i * BUFFER_LENGTH * 128, (i + 1) * BUFFER_LENGTH * 128)
+        block.planes[i] = float.subarray(i * BUFFER_LENGTH * 128, (i + 1) * BUFFER_LENGTH * 128)
       }
     }
     if (this.afterPullResolve) {
@@ -211,7 +230,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
     if (this.frontBuffered) {
       this.backBuffer = this.frontBuffer
       this.backBufferOffset = 0
-      this.frontBuffer = []
+      this.frontBuffer = emptyBlock()
     }
     else {
       return false
@@ -248,7 +267,10 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
       }
       const output = outputs[0]
       for (let i = 0; i < this.channels; i++) {
-        output[i].set(this.backBuffer[i].subarray(this.backBufferOffset * 128, (this.backBufferOffset + 1) * 128), 0)
+        output[i].set(this.backBuffer.planes[i].subarray(this.backBufferOffset * 128, (this.backBufferOffset + 1) * 128), 0)
+      }
+      if (this.trackOutputClock && (this.backBufferOffset === 0 || this.clockInterrupted)) {
+        this.reportClock(this.backBuffer.mediaTime, this.backBuffer.duration, this.backBufferOffset * 128)
       }
       this.backBufferOffset++
       if (!this.firstRendered) {

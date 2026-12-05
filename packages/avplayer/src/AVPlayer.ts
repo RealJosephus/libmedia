@@ -163,6 +163,7 @@ import StatsController from './StatsController'
 import getMediaSource from './function/getMediaSource'
 import getMseVideoType from './function/getMseVideoType'
 import { selectInitialAudioTrack } from './function/selectInitialAudioTrack'
+import RenderedAudioClock from './function/RenderedAudioClock'
 import { WebAudioDecoder, WebVideoDecoder } from '@libmedia/avcodec'
 import { readWasmResponse, resolveDecoderResource } from './function/resolveDecoderResource'
 import JitterBufferController from './JitterBufferController'
@@ -337,6 +338,8 @@ export interface AVPlayerOptions {
    * 默认 桌面端 10 移动端 20
    */
   audioWorkletBufferLength?: int32
+  /** Track normal-speed PCM timestamps at the AudioWorklet output for synchronizing an external video. */
+  enableAudioOutputClock?: boolean
   /**
    * 音频下混到更少声道（如 5.1 到立体声）时中置声道的电平，影片的对白通常在中置声道
    *
@@ -673,6 +676,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private audioRender2AudioWorkletChannel: MessageChannel
 
   private audioSourceNode: AudioSourceWorkletNode | AudioSourceBufferNode
+  private outputClock: RenderedAudioClock
   private gainNode: GainNode
 
   private formatContext: AVFormatContextInterface
@@ -2547,6 +2551,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         logger.fatal('stretch pitcher not found')
       }
 
+      const trackOutputClock = !!(this.options.enableAudioOutputClock && support.audioWorklet && this.options.enableAudioWorklet)
+      const outputClock = trackOutputClock ? new RenderedAudioClock() : null
+      this.outputClock = outputClock
       // 注册一个音频渲染任务
       await AVPlayer.AudioRenderThread.registerTask
         .transfer(
@@ -2573,6 +2580,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           avframeListMutex: addressof(this.GlobalData.avframeListMutex),
           enableJitterBuffer: !!this.jitterBufferController,
           audioMasterForce: options.audioMasterForce,
+          trackOutputClock,
           centerMixLevel: this.centerMixLevel
         })
 
@@ -2595,6 +2603,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           },
           onStutter: () => {
             this.onAudioStutter()
+          },
+          onOutputClock: span => {
+            outputClock?.add(span, AVPlayer.audioContext.outputLatency || 0)
           }
         },
         {
@@ -2612,7 +2623,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           && (!os.ios || browser.checkVersion(os.version, '16.1', true))
           ? Memory
           : null,
-        bufferLength: this.options.audioWorkletBufferLength
+        bufferLength: this.options.audioWorkletBufferLength,
+        trackOutputClock
       })
 
       AVPlayer.AudioRenderThread.setPlayTempo(this.taskId, this.playRate)
@@ -3244,6 +3256,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       await this.audioSourceNode.request('stop')
       this.audioSourceNode.disconnect()
       this.audioSourceNode = null
+      this.outputClock = null
     }
 
     if (this.status === AVPlayerStatus.SEEKING && AVPlayer.DemuxerThread) {
@@ -3819,6 +3832,17 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    */
   public getAudioOutputNode(): AudioNode {
     return this.gainNode
+  }
+
+  /** Source time in seconds and the corresponding performance.now() time in milliseconds at the output device. */
+  public getAudioOutputTimestamp(): { mediaTime: number, performanceTime: number } | null {
+    const context = AVPlayer.audioContext
+    if (!this.outputClock || this.status !== AVPlayerStatus.PLAYED || context?.state !== 'running' || !context.getOutputTimestamp) {
+      return null
+    }
+    const { contextTime, performanceTime } = context.getOutputTimestamp()
+    if (contextTime == null || performanceTime == null) return null
+    return this.outputClock.at(contextTime, performanceTime)
   }
 
   /**

@@ -47,7 +47,8 @@ import {
   avFree } from '@libmedia/avutil'
 
 import {
-  AV_MILLI_TIME_BASE_Q
+  AV_MILLI_TIME_BASE_Q,
+  AV_TIME_BASE_Q
 } from '@libmedia/avutil/internal'
 
 import {
@@ -112,6 +113,7 @@ export interface AudioRenderTaskOptions extends TaskOptions {
   enableJitterBuffer: boolean
   isLive: boolean
   audioMasterForce: boolean
+  trackOutputClock?: boolean
   /**
    * 下混到更少声道时中置声道的电平，不设置使用 swresample 的默认值 0.707（-3dB）
    *
@@ -359,6 +361,11 @@ export default class AudioRenderPipeline extends Pipeline {
           }
 
           let pcmBuffer = this.avPCMBufferPool.alloc()
+          if (task.trackOutputClock && !task.useStretchpitcher) {
+            const delay = task.resampler.getOutputSampleCount(0) / task.playSampleRate
+            pcmBuffer.timestamp = audioFrame.pts === NOPTS_VALUE_BIGINT ? NOPTS_VALUE_BIGINT
+              : avRescaleQ2(audioFrame.pts, addressof(audioFrame.timeBase), AV_TIME_BASE_Q) - BigInt(Math.round(delay * 1000000))
+          }
           let ret = task.resampler.resample(audioFrame.extendedData, pcmBuffer, audioFrame.nbSamples)
           if (ret < 0) {
             logger.error(`resample error, ret: ${ret}, taskId: ${task.taskId}`)
@@ -389,6 +396,10 @@ export default class AudioRenderPipeline extends Pipeline {
           pcmBuffer.sampleRate = audioFrame.sampleRate
           pcmBuffer.channels = audioFrame.chLayout.nbChannels
           pcmBuffer.data = audioFrame.extendedData
+          if (task.trackOutputClock) {
+            pcmBuffer.timestamp = audioFrame.pts === NOPTS_VALUE_BIGINT ? NOPTS_VALUE_BIGINT
+              : avRescaleQ2(audioFrame.pts, addressof(audioFrame.timeBase), AV_TIME_BASE_Q)
+          }
 
           task.waitAVFrame = audioFrame
 
@@ -476,6 +487,9 @@ export default class AudioRenderPipeline extends Pipeline {
 
     const receiveToPCMBuffer = async (pcmBuffer: pointer<AVPCMBuffer>) => {
       let receive = 0
+      let clockSamples = 0
+      pcmBuffer.timestamp = NOPTS_VALUE_BIGINT
+      pcmBuffer.duration = 0
 
       if (task.seeking) {
         await new Promise<void>((resolve) => {
@@ -494,20 +508,11 @@ export default class AudioRenderPipeline extends Pipeline {
       }
 
       if (task.ended && task.useStretchpitcher) {
-        let ret = 0
-        ret = receiveSamplesFromStretchpitcher(pcmBuffer, receive)
-        if (receive + ret < pcmBuffer.maxnbSamples) {
-          task.stretchpitcherEnded = true
-          for (let i = 0; i < task.playChannels; i++) {
-            // 将不足的置为 0 
-            memset(pcmBuffer.data[i] + receive, 0, (pcmBuffer.maxnbSamples - receive) * reinterpret_cast<int32>(sizeof(float)))
-          }
-        }
-        pcmBuffer.nbSamples = receive
-        return 0
+        receive = receiveSamplesFromStretchpitcher(pcmBuffer, 0)
+        task.stretchpitcherEnded = receive < pcmBuffer.maxnbSamples
       }
 
-      while (receive < pcmBuffer.maxnbSamples) {
+      while (!task.ended && receive < pcmBuffer.maxnbSamples) {
         let len = 0
 
         if (!task.useStretchpitcher) {
@@ -517,6 +522,13 @@ export default class AudioRenderPipeline extends Pipeline {
               pcmBuffer.maxnbSamples - receive
             )
             if (len) {
+              if (task.trackOutputClock && clockSamples === receive && task.waitPCMBuffer.timestamp !== NOPTS_VALUE_BIGINT) {
+                const start = task.waitPCMBuffer.timestamp + BigInt(Math.round(task.waitPCMBufferPos * 1000000 / task.playSampleRate))
+                if (receive === 0) pcmBuffer.timestamp = start
+                const expected = pcmBuffer.timestamp + BigInt(Math.round(receive * 1000000 / task.playSampleRate))
+                // Matroska timestamps can be rounded to milliseconds.
+                if (bigint.abs(start - expected) <= 1500n) clockSamples += len
+              }
               for (let i = 0; i < task.playChannels; i++) {
                 memcpy(
                   pcmBuffer.data[i] + receive * reinterpret_cast<int32>(sizeof(float)),
@@ -552,14 +564,8 @@ export default class AudioRenderPipeline extends Pipeline {
             if (task.useStretchpitcher) {
               task.stretchpitcher.flush()
               ret = receiveSamplesFromStretchpitcher(pcmBuffer, receive)
-              if (receive + ret < pcmBuffer.maxnbSamples) {
-                task.stretchpitcherEnded = true
-                for (let i = 0; i < task.playChannels; i++) {
-                  // 将不足的置为 0 
-                  memset(pcmBuffer.data[i] + receive, 0, (pcmBuffer.maxnbSamples - receive) * reinterpret_cast<int32>(sizeof(float)))
-                }
-              }
               receive += ret
+              task.stretchpitcherEnded = receive < pcmBuffer.maxnbSamples
             }
             break
           }
@@ -569,6 +575,13 @@ export default class AudioRenderPipeline extends Pipeline {
         }
       }
       pcmBuffer.nbSamples = receive
+      pcmBuffer.duration = clockSamples / task.playSampleRate
+      if (receive < pcmBuffer.maxnbSamples) {
+        const sampleBytes = reinterpret_cast<int32>(sizeof(float))
+        for (let channel = 0; channel < task.playChannels; channel++) {
+          memset(pcmBuffer.data[channel] + receive * sampleBytes, 0, (pcmBuffer.maxnbSamples - receive) * sampleBytes)
+        }
+      }
 
       if (task.seekSync) {
         task.seekSync()
@@ -606,6 +619,9 @@ export default class AudioRenderPipeline extends Pipeline {
           const diff = task.currentPTS - task.masterTimer.getMasterTime()
 
           if (diff > MASTER_SYNC_THRESHOLD && !task.audioMasterForce) {
+            pcmBuffer.timestamp = NOPTS_VALUE_BIGINT
+            pcmBuffer.duration = 0
+            pcmBuffer.nbSamples = 0
             memset(pcmBuffer.data[0], 0, pcmBuffer.maxnbSamples * reinterpret_cast<int32>(sizeof(float)) * pcmBuffer.channels)
             rightIPCPort.reply(request, 0)
             this.fakeSyncPts(task)
@@ -634,6 +650,10 @@ export default class AudioRenderPipeline extends Pipeline {
           }
 
           const nbSamples: int32 = request.params.nbSamples
+          const replyPCM = (pcm: Uint8Array<ArrayBuffer>, mediaTime: number, duration: number) => {
+            const result = request.params.withTimestamp ? { buffer: pcm.buffer, mediaTime, duration } : pcm.buffer
+            rightIPCPort.reply(request, result, null, [pcm.buffer])
+          }
 
           if (!task.outPCMBuffer || task.outPCMBuffer.maxnbSamples !== nbSamples) {
             if (task.outPCMBuffer) {
@@ -663,8 +683,8 @@ export default class AudioRenderPipeline extends Pipeline {
           const diff = task.currentPTS - task.masterTimer.getMasterTime()
 
           if (diff > MASTER_SYNC_THRESHOLD && !task.audioMasterForce) {
-            const pcm = new Uint8Array(task.outPCMBuffer.nbSamples * reinterpret_cast<int32>(sizeof(float)) * task.playChannels)
-            rightIPCPort.reply(request, pcm.buffer, null, [pcm.buffer])
+            const pcm = new Uint8Array(nbSamples * reinterpret_cast<int32>(sizeof(float)) * task.playChannels)
+            replyPCM(pcm, 0, 0)
             this.fakeSyncPts(task)
             break
           }
@@ -681,10 +701,10 @@ export default class AudioRenderPipeline extends Pipeline {
 
           const pcm = mapUint8Array(
             task.outPCMBuffer.data[0],
-            task.outPCMBuffer.nbSamples * reinterpret_cast<int32>(sizeof(float)) * task.playChannels
+            nbSamples * reinterpret_cast<int32>(sizeof(float)) * task.playChannels
           ).slice()
 
-          rightIPCPort.reply(request, pcm.buffer, null, [pcm.buffer])
+          replyPCM(pcm, Number(task.outPCMBuffer.timestamp) / 1000000, task.outPCMBuffer.duration)
 
           break
         }

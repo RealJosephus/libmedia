@@ -38,6 +38,7 @@ export interface AudioWorkletNodeObserver {
   onEnded: () => void
   onFirstRendered: () => void
   onStutter: () => void
+  onOutputClock?: (span: { contextTime: number, mediaTime: number, duration: number }) => void
 }
 
 export default class AudioWorkletNodeBase {
@@ -55,6 +56,9 @@ export default class AudioWorkletNodeBase {
 
     this.ipcPort.on(NOTIFY, (request: RpcMessage) => {
       switch (request.method) {
+        case 'outputClock':
+          this.observer.onOutputClock?.(request.params as { contextTime: number, mediaTime: number, duration: number })
+          break
         case 'ended':
           this.observer.onEnded()
           break
