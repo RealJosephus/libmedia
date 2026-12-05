@@ -22,7 +22,7 @@ export default async function read(reader: IOReader, stream: AVStream, atom: Ato
     stream.sideData[AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA] = config
     return
   }
-  const data = avMalloc(config.length)
+  const data: pointer<uint8> = avMalloc(config.length)
   memcpyFromUint8Array(data, config.length, config)
   if (stream.codecpar.extradata) avFree(stream.codecpar.extradata)
   stream.codecpar.extradata = data
