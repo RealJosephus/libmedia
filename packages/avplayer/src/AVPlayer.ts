@@ -165,6 +165,7 @@ import StatsController from './StatsController'
 import getMediaSource from './function/getMediaSource'
 import getMseVideoType from './function/getMseVideoType'
 import { selectInitialAudioTrack } from './function/selectInitialAudioTrack'
+import { selectHybridAudio } from './function/selectHybridAudio'
 import RenderedAudioClock from './function/RenderedAudioClock'
 import attachMediaSource from './function/attachMediaSource'
 import { WebAudioDecoder, WebVideoDecoder } from '@libmedia/avcodec'
@@ -420,6 +421,8 @@ export interface AVPlayerLoadOptions {
 }
 
 export interface AVPlayerPlayOptions {
+  /** Prefer the native media source after codec and container checks pass. */
+  preferMSE?: boolean
   /** Initial audio stream ID returned by getStreams(). */
   audioStreamId?: number
   /**
@@ -909,6 +912,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       if (this.options.checkUseMSE) {
         return this.options.checkUseMSE(this.formatContext.streams)
       }
+      if (options.preferMSE) return true
 
       if (videoStream && options.video) {
         // 在支持 Dolby Vision 的设备上强制使用 mse
@@ -3152,6 +3156,30 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         codecparProxy: accessof(stream.codecpar)
       }
     })
+  }
+
+  /** Preferred embedded audio stream for independent playback beside native video, or -1. */
+  public getHybridAudioStreamId(): number {
+    if (defined(ENABLE_MSE) && support.mse && support.audioWorklet && this.formatContext
+      && this.formatContext.format !== AVFormat.AVI) {
+      const streams = this.formatContext.streams
+      const video = this.findBestStream(streams, AVMediaType.AVMEDIA_TYPE_VIDEO, true)
+      const audio = this.findBestStream(streams, AVMediaType.AVMEDIA_TYPE_AUDIO, false)
+      if (!audio || !video || this.isAttachmentPicture(video) || video.metadata[AVStreamMetadataKey.ENCRYPTION]
+        || !getMseVideoType(video.codecpar)) return -1
+      return selectHybridAudio(streams.filter(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
+        .map(stream => {
+          const codec = stream.codecpar.codecId
+          return {
+            id: stream.id,
+            encrypted: !!stream.metadata[AVStreamMetadataKey.ENCRYPTION],
+            independent: codec === AVCodecID.AV_CODEC_ID_TRUEHD || codec === AVCodecID.AV_CODEC_ID_MLP
+              || codec === AVCodecID.AV_CODEC_ID_DTS || codec === AVCodecID.AV_CODEC_ID_FLAC
+              || !getMediaSource().isTypeSupported(getAudioMimeType(stream.codecpar))
+          }
+        }), audio.id)
+    }
+    return -1
   }
 
   /**
