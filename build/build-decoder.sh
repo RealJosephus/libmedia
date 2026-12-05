@@ -209,9 +209,17 @@ fi
 
 
 
+codec_dir="$FFMPEG_DECODE_PATH/$decode$DIR_SUBFIX"
+ffmpeg_headers="$FFMPEG_PATH/include"
+case "$decode" in
+  truehd|alac|mpeg1video)
+    FFMPEG_AVUTIL_PATH="$codec_dir"
+    ffmpeg_headers="$codec_dir/include"
+    ;;
+esac
 emcc $CFLAG --no-entry -Wl,--no-check-features $CLIB_PATH/decode.c $CLIB_PATH/logger/log.c $DECODER_LIB \
-  $FFMPEG_AVUTIL_PATH/libavutil.a $FFMPEG_AVUTIL_PATH/libswresample.a $FFMPEG_DECODE_PATH/$decode$DIR_SUBFIX/libavcodec.a \
-  -I "$FFMPEG_PATH/include" \
+  "$FFMPEG_AVUTIL_PATH/libavutil.a" "$FFMPEG_AVUTIL_PATH/libswresample.a" "$codec_dir/libavcodec.a" \
+  -I "$ffmpeg_headers" \
   -I "$PROJECT_ROOT_PATH/packages/cheap/include" \
   -I "$INCLUDE_PATH" \
   -s WASM=1 \

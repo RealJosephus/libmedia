@@ -69,6 +69,13 @@ if [[ $decode == "opus" ]]; then
 fi
 
 realDecoder=$decode
+build_runtime=0
+case "$decode" in
+  truehd|alac|mpeg1video)
+    build_runtime=1
+    EXTRACOMPONENTS="$EXTRACOMPONENTS --enable-swresample"
+    ;;
+esac
 if [[ $decode == "truehd" ]]; then
   EXTRACOMPONENTS="$EXTRACOMPONENTS --enable-decoder=mlp"
 fi
@@ -316,8 +323,15 @@ grep -qx "#define CONFIG_${realDecoder^^}_DECODER 1" config_components.h
 if [[ $decode == "truehd" ]]; then
   grep -qx '#define CONFIG_MLP_DECODER 1' config_components.h
 fi
-emmake make -j"${BUILD_JOBS:-2}" libavcodec/libavcodec.a
 mkdir -p "$DIRNAME"
+if [[ $build_runtime == 1 ]]; then
+  emmake make -j"${BUILD_JOBS:-2}" libavcodec/libavcodec.a libavutil/libavutil.a libswresample/libswresample.a install-headers
+  cp libavutil/libavutil.a libswresample/libswresample.a "$DIRNAME/"
+  mkdir -p "$DIRNAME/include"
+  cp -R "$build_dir/install/include/." "$DIRNAME/include/"
+else
+  emmake make -j"${BUILD_JOBS:-2}" libavcodec/libavcodec.a
+fi
 cp libavcodec/libavcodec.a "$DIRNAME/libavcodec.a"
 
 echo "===== build ffmpeg decoder $decode finished  ====="
