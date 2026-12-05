@@ -162,6 +162,7 @@ import type MSEPipeline from './mse/MSEPipeline'
 import StatsController from './StatsController'
 import getMediaSource from './function/getMediaSource'
 import getMseVideoType from './function/getMseVideoType'
+import { selectInitialAudioTrack } from './function/selectInitialAudioTrack'
 import { WebAudioDecoder, WebVideoDecoder } from '@libmedia/avcodec'
 import { readWasmResponse, resolveDecoderResource } from './function/resolveDecoderResource'
 import JitterBufferController from './JitterBufferController'
@@ -411,6 +412,8 @@ export interface AVPlayerLoadOptions {
 }
 
 export interface AVPlayerPlayOptions {
+  /** Initial audio stream ID returned by getStreams(). */
+  audioStreamId?: number
   /**
    * 是否播放音频
    */
@@ -849,7 +852,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
   }
 
-  private async checkUseMSE(options: AVPlayerPlayOptions) {
+  private async checkUseMSE(options: AVPlayerPlayOptions, requestedAudio?: AVStreamInterface) {
     if (defined(ENABLE_MSE)) {
       if (!support.mse) {
         logger.warn('disable mse because of not support mse')
@@ -865,7 +868,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         return true
       }
 
-      const audioStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_AUDIO, true)
+      const audioStream = requestedAudio || this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_AUDIO, true)
 
       // 检查音视频在 MediaSource 里面是否支持，不支持的只能使用 wasm 软解了
       const videoType = options.video && videoStream ? getMseVideoType(videoStream.codecpar) : undefined
@@ -2099,12 +2102,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     this.fire(eventType.LOADED)
   }
 
-  private async playUseMSE(options: AVPlayerPlayOptions) {
+  private async playUseMSE(options: AVPlayerPlayOptions, requestedAudio?: AVStreamInterface) {
     if (defined(ENABLE_MSE)) {
       await AVPlayer.startMSEPipeline(this.options.enableWorker)
 
       const videoStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_VIDEO, true)
-      const audioStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_AUDIO, true)
+      const audioStream = requestedAudio || this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_AUDIO, true)
 
       let hasVideo = false
 
@@ -2293,13 +2296,13 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
   }
 
-  private async playUseDecoder(options: AVPlayerPlayOptions) {
+  private async playUseDecoder(options: AVPlayerPlayOptions, requestedAudio?: AVStreamInterface) {
 
     let audioStartTime: int64 = 0n
     let videoStartTime: int64 = 0n
 
     let videoStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_VIDEO)
-    let audioStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_AUDIO)
+    let audioStream = requestedAudio || this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_AUDIO)
 
     if (!videoStream && !audioStream) {
       logger.fatal('not has any stream to play')
@@ -2728,19 +2731,21 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       })
     }
 
+    const requestedAudio = selectInitialAudioTrack(this.formatContext.streams, options.audio ? options.audioStreamId : undefined,
+      stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
     this.status = AVPlayerStatus.PLAYING
     this.fire(eventType.PLAYING)
 
-    this.useMSE = await this.checkUseMSE(options)
+    this.useMSE = await this.checkUseMSE(options, requestedAudio)
 
     this.audioEnded = true
     this.videoEnded = true
 
     if (defined(ENABLE_MSE) && this.useMSE) {
-      await this.playUseMSE(options)
+      await this.playUseMSE(options, requestedAudio)
     }
     else {
-      await this.playUseDecoder(options)
+      await this.playUseDecoder(options, requestedAudio)
     }
 
     if (defined(ENABLE_SUBTITLE_RENDER)) {
