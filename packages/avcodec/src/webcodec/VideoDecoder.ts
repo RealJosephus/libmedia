@@ -31,6 +31,7 @@ import {
   AVCodecID,
   AVPacketSideDataType,
   getVideoCodec,
+  requiresWasmVideoDecoder,
   AVPacketFlags,
   addAVPacketData,
   getAVPacketData,
@@ -234,6 +235,7 @@ export default class WebVideoDecoder {
       }, this.extradata)
     }
 
+    if (requiresWasmVideoDecoder(this.parameters)) return errorType.CODEC_NOT_SUPPORT
     this.decoder!.reset()
 
     const config: VideoDecoderConfig = {
@@ -281,6 +283,7 @@ export default class WebVideoDecoder {
   }
 
   public async open(parameters: pointer<AVCodecParameters>): Promise<int32> {
+    if (requiresWasmVideoDecoder(parameters)) return errorType.CODEC_NOT_SUPPORT
     this.currentError = null
     this.extradata = undefined
     if (parameters.extradata !== nullptr) {
@@ -600,6 +603,7 @@ export default class WebVideoDecoder {
   }
 
   static async isSupported(parameters: pointer<AVCodecParameters>, enableHardwareAcceleration: boolean) {
+    if (requiresWasmVideoDecoder(parameters)) return false
     let extradata: Uint8Array | undefined
     if (parameters.extradata !== nullptr) {
       extradata = mapUint8Array(parameters.extradata, reinterpret_cast<size>(parameters.extradataSize)).slice()

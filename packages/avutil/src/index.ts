@@ -254,7 +254,7 @@ export { default as encodedAudioChunk2AVPacket } from './function/encodedAudioCh
 export { default as encodedVideoChunk2AVPacket } from './function/encodedVideoChunk2AVPacket'
 
 export { default as getAudioCodec } from './function/getAudioCodec'
-export { default as getVideoCodec } from './function/getVideoCodec'
+export { default as getVideoCodec, requiresWasmVideoDecoder } from './function/getVideoCodec'
 export { default as getAudioMimeType } from './function/getAudioMimeType'
 export { default as getVideoMimeType, getDolbyVisionMimeType } from './function/getVideoMimeType'
 export { default as getWasmUrl } from './function/getWasmUrl'

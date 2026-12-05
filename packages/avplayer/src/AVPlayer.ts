@@ -98,6 +98,7 @@ import {
   avRescaleQ,
   NOPTS_VALUE_BIGINT,
   getVideoCodec,
+  requiresWasmVideoDecoder,
   getAudioCodec,
   type AVStreamInterface,
   type AVStreamMetadataEncryption,
@@ -855,13 +856,15 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         return false
       }
 
+      const videoStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_VIDEO, true)
+      if (options.video && videoStream && requiresWasmVideoDecoder(videoStream.codecpar)) return false
+
       // 不支持 wasm
       if (!support.wasmPlayerSupported) {
         logger.warn('use mse because of not support wasm')
         return true
       }
 
-      const videoStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_VIDEO, true)
       const audioStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_AUDIO, true)
 
       // 检查音视频在 MediaSource 里面是否支持，不支持的只能使用 wasm 软解了

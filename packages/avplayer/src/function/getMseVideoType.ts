@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-import { AVCodecID, AVPacketSideDataType, getSideData, getVideoCodec, getVideoMimeType,
+import { AVCodecID, AVPacketSideDataType, getSideData, getVideoCodec, getVideoMimeType, requiresWasmVideoDecoder,
   getDolbyVisionMimeType, isDolbyVision, type AVCodecParameters, type AVDOVIDecoderConfigurationRecord } from '@libmedia/avutil'
 import { digital2Tag } from '@libmedia/avformat/internal'
 import getMediaSource from './getMediaSource'
 import { selectHevcSampleEntry } from './selectHevcSampleEntry'
 
 export default function getMseVideoType(parameters: pointer<AVCodecParameters>) {
+  if (requiresWasmVideoDecoder(parameters)) return
   const source = getMediaSource()
   if (parameters.codecId !== AVCodecID.AV_CODEC_ID_HEVC) {
     if (isDolbyVision(parameters)) {

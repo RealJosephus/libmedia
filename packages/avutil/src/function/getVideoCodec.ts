@@ -25,7 +25,8 @@
 
 import { AVCodecID } from '../codec'
 import { CodecId2MimeType } from '../stringEnum'
-import { H264Profile } from '../codecs/h264'
+import { H264Profile, annexbExtradata2AvccExtradata } from '../codecs/h264'
+import { avcCodecString } from './avcCodecString'
 import { hevcCodecString } from './hevcCodecString'
 import * as av1 from '../codecs/av1'
 import * as vp8 from '../codecs/vp8'
@@ -38,10 +39,17 @@ import { mapUint8Array } from '@libmedia/cheap'
 import { base32, string } from '@libmedia/common'
 import * as naluUtil from '../util/nalu'
 
+export function requiresWasmVideoDecoder(codecpar: pointer<AVCodecParameters>) {
+  if (codecpar.codecId !== AVCodecID.AV_CODEC_ID_H264) return false
+  if ((codecpar.profile & 0xff) === H264Profile.kHigh10) return true
+  return !!codecpar.extradata && codecpar.extradataSize >= 4 && codecpar.extradata[0] === 1
+    && codecpar.extradata[1] === H264Profile.kHigh10
+}
+
 export default function getVideoCodec(codecpar: pointer<AVCodecParameters>, extradata?: Uint8Array) {
   const codecId = codecpar.codecId
-  let profile = codecpar.profile
-  let level = codecpar.level
+  const profile = codecpar.profile
+  const level = codecpar.level
   if (!extradata && codecpar.extradata !== nullptr && codecpar.extradataSize) {
     extradata = mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize))
   }
@@ -56,16 +64,8 @@ export default function getVideoCodec(codecpar: pointer<AVCodecParameters>, extr
      * url: https://developer.mozilla.org/en-US/docs/Web/Media/Formats/codecs_parameter#iso_base_media_file_format_mp4_quicktime_and_3gp
      */
 
-    // High 10 Profile 会提示不支持，但是能解码出来
-    if (profile === H264Profile.kHigh10) {
-      profile = H264Profile.kHigh
-    }
-    codec = string.format(
-      '%s.%02x00%02x',
-      entry,
-      profile & 0xff,
-      level & 0xff
-    )
+    if (extradata && naluUtil.isAnnexb(extradata)) extradata = annexbExtradata2AvccExtradata(extradata)
+    codec = avcCodecString(entry, profile, level, extradata)
   }
   else if (codecId === AVCodecID.AV_CODEC_ID_HEVC) {
     if (extradata && naluUtil.isAnnexb(extradata)) extradata = hevc.annexbExtradata2AvccExtradata(extradata)
