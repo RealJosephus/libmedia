@@ -26,8 +26,7 @@
 import AudioWorkletProcessorBase from './audioWorklet/base/AudioWorkletProcessorBase'
 
 import {
-  logger,
-  os
+  logger
 } from '@libmedia/common'
 
 import {
@@ -42,8 +41,6 @@ import {
 } from '@libmedia/cheap/internal'
 
 import { avFree, avFreep, avMallocz, AVPCMBuffer } from '@libmedia/avutil'
-
-let BUFFER_LENGTH = (os.windows || os.mac || os.linux) ? 10 : 20
 
 declare const currentTime: number
 
@@ -72,12 +69,8 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
     this.ipcPort.on(REQUEST, async (request: RpcMessage) => {
       switch (request.method) {
         case 'init': {
-          this.trackOutputClock = !!request.params?.trackOutputClock
-          const { memory, bufferLength } = request.params
-
-          if (request.params.bufferLength) {
-            BUFFER_LENGTH = bufferLength
-          }
+          this.configureOutput(request.params)
+          const { memory } = request.params
 
           await initThread({
             memory,
@@ -113,7 +106,7 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
           if (ret < 0) {
             this.ended = true
             this.frontBuffered = false
-            this.backBufferOffset = BUFFER_LENGTH
+            this.backBufferOffset = this.bufferLength
           }
           else {
             ret = await this.pullIPC.request<number>('pull', {
@@ -157,7 +150,7 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
           if (ret < 0) {
             this.ended = true
             this.frontBuffered = false
-            this.backBufferOffset = BUFFER_LENGTH
+            this.backBufferOffset = this.bufferLength
           }
           else {
             ret = await this.pullIPC.request<number>('pull', {
@@ -200,7 +193,7 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
 
         case 'clear': {
           this.interruptClock()
-          this.backBufferOffset = BUFFER_LENGTH
+          this.backBufferOffset = this.bufferLength
           this.ipcPort.reply(request)
           break
         }
@@ -225,11 +218,11 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
     const buffer = reinterpret_cast<pointer<AVPCMBuffer>>(avMallocz(sizeof(AVPCMBuffer)))
     buffer.data = reinterpret_cast<pointer<pointer<uint8>>>(avMallocz(reinterpret_cast<int32>(sizeof(pointer)) * this.channels))
     buffer.channels = this.channels
-    const data = avMallocz(reinterpret_cast<int32>(sizeof(float)) * 128 * BUFFER_LENGTH * this.channels)
+    const data = avMallocz(reinterpret_cast<int32>(sizeof(float)) * 128 * this.bufferLength * this.channels)
     for (let i = 0; i < this.channels; i++) {
-      buffer.data[i] = reinterpret_cast<pointer<uint8>>(data + 128 * BUFFER_LENGTH * reinterpret_cast<int32>(sizeof(float)) * i)
+      buffer.data[i] = reinterpret_cast<pointer<uint8>>(data + 128 * this.bufferLength * reinterpret_cast<int32>(sizeof(float)) * i)
     }
-    buffer.maxnbSamples = 128 * BUFFER_LENGTH
+    buffer.maxnbSamples = 128 * this.bufferLength
     return buffer
   }
 
@@ -278,7 +271,7 @@ export default class AudioSourceWorkletProcessor2 extends AudioWorkletProcessorB
     }
 
     if (this.backBuffer && !this.pause) {
-      if (this.backBufferOffset === BUFFER_LENGTH) {
+      if (this.backBufferOffset === this.bufferLength) {
         if (this.ended) {
           this.freeBuffer(this.backBuffer)
           this.freeBuffer(this.frontBuffer)

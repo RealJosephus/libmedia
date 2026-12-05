@@ -27,8 +27,7 @@ import AudioWorkletProcessorBase from './audioWorklet/base/AudioWorkletProcessor
 
 import {
   is,
-  logger,
-  os
+  logger
 } from '@libmedia/common'
 
 import {
@@ -36,8 +35,6 @@ import {
   REQUEST,
   type RpcMessage
 } from '@libmedia/common/network'
-
-let BUFFER_LENGTH = (os.windows || os.mac || os.linux) ? 10 : 20
 
 declare const currentTime: number
 
@@ -76,10 +73,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
     this.ipcPort.on(REQUEST, async (request: RpcMessage) => {
       switch (request.method) {
         case 'init': {
-          this.trackOutputClock = !!request.params?.trackOutputClock
-          if (request.params && request.params.bufferLength) {
-            BUFFER_LENGTH = request.params.bufferLength
-          }
+          this.configureOutput(request.params)
           this.ipcPort.reply(request)
           break
         }
@@ -105,7 +99,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
           if (!backBuffer.planes.length) {
             this.ended = true
             this.frontBuffered = false
-            this.backBufferOffset = BUFFER_LENGTH
+            this.backBufferOffset = this.bufferLength
           }
           else {
             await this.pull(frontBuffer)
@@ -145,7 +139,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
           if (!backBuffer.planes.length) {
             this.ended = true
             this.frontBuffered = false
-            this.backBufferOffset = BUFFER_LENGTH
+            this.backBufferOffset = this.bufferLength
           }
           else {
             await this.pull(frontBuffer)
@@ -165,7 +159,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
 
         case 'clear': {
           this.interruptClock()
-          this.backBufferOffset = BUFFER_LENGTH
+          this.backBufferOffset = this.bufferLength
           this.ipcPort.reply(request)
           break
         }
@@ -205,7 +199,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
 
   private async pull(block: PCMBlock) {
     const packet: ArrayBuffer | number | { buffer: ArrayBuffer, mediaTime: number, duration: number } = await this.pullIPC.request('pullBuffer', {
-      nbSamples: BUFFER_LENGTH * 128,
+      nbSamples: this.bufferLength * 128,
       withTimestamp: this.trackOutputClock
     })
     if (is.number(packet)) {
@@ -218,7 +212,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
         block.duration = packet.duration
       }
       for (let i = 0; i < this.channels; i++) {
-        block.planes[i] = float.subarray(i * BUFFER_LENGTH * 128, (i + 1) * BUFFER_LENGTH * 128)
+        block.planes[i] = float.subarray(i * this.bufferLength * 128, (i + 1) * this.bufferLength * 128)
       }
     }
     if (this.afterPullResolve) {
@@ -249,7 +243,7 @@ export default class AudioSourceWorkletProcessor extends AudioWorkletProcessorBa
     }
 
     if (this.backBuffer && !this.pause) {
-      if (this.backBufferOffset === BUFFER_LENGTH) {
+      if (this.backBufferOffset === this.bufferLength) {
         if (this.ended) {
           this.backBuffer = null
           this.frontBuffer = null

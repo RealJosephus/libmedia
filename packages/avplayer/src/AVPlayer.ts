@@ -339,7 +339,7 @@ export interface AVPlayerOptions {
    * 配置 audioWorklet 的缓冲区大小，以 128 采样为单位
    * 某些机器上 audioWorklet 线程与其他线程通信延迟较大会导致音频播放卡顿，此时可以调大这个
    * 
-   * 默认 桌面端 10 移动端 20
+   * Defaults to 48 quanta for a clocked soundtrack, otherwise 10 on desktop and 20 on mobile.
    */
   audioWorkletBufferLength?: int32
   /** Track normal-speed PCM timestamps at the AudioWorklet output for synchronizing an external video. */

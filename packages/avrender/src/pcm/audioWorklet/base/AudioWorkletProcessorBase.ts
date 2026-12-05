@@ -24,12 +24,15 @@
  */
 
 import {
-  type Data
+  type Data,
+  os
 } from '@libmedia/common'
 
 import {
   IPCPort
 } from '@libmedia/common/network'
+
+import pcmBufferLength from '../pcmBufferLength'
 
 declare const currentTime: number
 declare const sampleRate: number
@@ -39,6 +42,7 @@ export default abstract class AudioWorkletProcessorBase extends AudioWorkletProc
   protected ipcPort: IPCPort
   protected trackOutputClock = false
   protected clockInterrupted = false
+  protected bufferLength = pcmBufferLength(undefined, false, os.windows || os.mac || os.linux)
 
   constructor() {
     super()
@@ -51,6 +55,11 @@ export default abstract class AudioWorkletProcessorBase extends AudioWorkletProc
 
   public notify(method: string, params?: Data, transfer?: any[]) {
     this.ipcPort.notify(method, params, transfer)
+  }
+
+  protected configureOutput(options?: { trackOutputClock?: boolean, bufferLength?: number }) {
+    this.trackOutputClock = !!options?.trackOutputClock
+    this.bufferLength = pcmBufferLength(options?.bufferLength, this.trackOutputClock, os.windows || os.mac || os.linux)
   }
 
   protected interruptClock() {
