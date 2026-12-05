@@ -3153,6 +3153,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
          * 媒体类型
          */
         mediaType: dumpUtils.dumpKey(mediaType2AVMediaType, stream.codecpar.codecType),
+        styledSubtitle: stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ASS || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_SSA,
         codecparProxy: accessof(stream.codecpar)
       }
     })
@@ -3216,6 +3217,16 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       return this.selectedSubtitleStream.id
     }
     return -1
+  }
+
+  /** Read new packets for the selected ASS/SSA track. A new generation includes its script header. */
+  public readAssDialogues(generation: number, count: number) {
+    return this.subtitleRender?.readAssDialogues(generation, count) ?? null
+  }
+
+  /** A host rendering these packets owns their pixels until the track changes or the host detaches. */
+  public delegateAss(enabled: boolean) {
+    this.subtitleRender?.delegateAss(enabled)
   }
 
   /**
@@ -3711,14 +3722,14 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           if (external) {
             const time = this.currentTime - render.getDelay()
             await AVPlayer.DemuxerThread.seek(external.taskId, time < 0n ? 0n : time, AVSeekFlags.FRAME)
+            if (current()) {
+              render.reset()
+              render.start()
+            }
           }
           else {
-            // Embedded cues share the media demuxer and may already have been consumed.
+            // Seeking the shared media demuxer also resets and restarts the subtitle stream.
             await this.seek(this.currentTime)
-          }
-          if (current()) {
-            render.reset()
-            render.start()
           }
         })
         this.subtitleUpdate = update.catch(() => {})

@@ -24,6 +24,7 @@
  */
 
 import AssRender from './AssRender'
+import AssDialogueBuffer from './AssDialogueBuffer'
 import { type AssEvent, AssEventType, ass } from '@libmedia/avformat/internal'
 import { parseEffect } from 'ass-compiler/src/parser/effect'
 import { parseText } from 'ass-compiler/src/parser/text'
@@ -240,6 +241,9 @@ export default class SubtitleRender {
   private delay: int64
 
   private enable: boolean
+  private assDialogues = new AssDialogueBuffer()
+  private delegatedAss = false
+  private packetGeneration = 0
 
   constructor(options: SubtitleRenderOptions) {
     this.options = object.extend({}, options)
@@ -281,7 +285,7 @@ export default class SubtitleRender {
         if (event.Start > currentTime) {
           break
         }
-        if (event.End > currentTime) {
+        if (event.End > currentTime && !this.delegatedAss) {
           this.render.render(event)
         }
         this.queue.shift()
@@ -291,7 +295,7 @@ export default class SubtitleRender {
 
   private getAssHeader(codecpar: pointer<AVCodecParameters>) {
     let header = ''
-    if (codecpar.codecId === AVCodecID.AV_CODEC_ID_ASS && codecpar.extradataSize) {
+    if ((codecpar.codecId === AVCodecID.AV_CODEC_ID_ASS || codecpar.codecId === AVCodecID.AV_CODEC_ID_SSA) && codecpar.extradataSize) {
       header = text.decode(mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize)))
       const lines = header.split(/\r?\n/)
       let hasEvent = false
@@ -305,6 +309,7 @@ export default class SubtitleRender {
         }
       }
     }
+    this.assDialogues.reset(header)
     return header
   }
 
@@ -324,6 +329,7 @@ export default class SubtitleRender {
             if (event.End == null) {
               event.End = subtitle.pts + subtitle.duration
             }
+            this.assDialogues.append(rect.text, event.End, this.options.getCurrentTime() - this.delay)
             this.queue.push(event)
           }
           else if (rect.type === AVSubtitleType.SUBTITLE_WEBVTT) {
@@ -377,20 +383,20 @@ export default class SubtitleRender {
     }
     this.pulling = true
     const currentPort = this.currentPort
+    const generation = this.packetGeneration
     let avpacket = await this.leftPorts.get(this.currentPort).request<pointer<AVPacketRef> | AVPacketSerialize>('pull')
     if (is.object(avpacket)) {
       avpacket = unserializeAVPacket(avpacket as AVPacketSerialize, this.avpacketPool?.alloc()) as pointer<AVPacketRef>
     }
-    if (avpacket === IOError.END) {
-      logger.debug('SubtitleRender end')
-      this.decoder?.flush()
-      this.ended = true
+    const current = this.loop && currentPort === this.currentPort && generation === this.packetGeneration
+    if (avpacket < 0) {
+      if (current) {
+        if (avpacket === IOError.END) this.decoder?.flush()
+        else logger.debug(`SubtitleRender pull avpacket error, ret: ${avpacket}`)
+        this.ended = true
+      }
     }
-    else if (avpacket < 0) {
-      logger.debug(`SubtitleRender pull avpacket error, ret: ${avpacket}`)
-      this.ended = true
-    }
-    else if (this.loop && currentPort === this.currentPort) {
+    else if (current) {
       avpacket.pts = avRescaleQ2(avpacket.pts, addressof(avpacket.timeBase), AV_MILLI_TIME_BASE_Q)
       avpacket.duration = avRescaleQ2(avpacket.duration, addressof(avpacket.timeBase), AV_MILLI_TIME_BASE_Q)
       const ret = this.decoder.decode(avpacket)
@@ -444,11 +450,24 @@ export default class SubtitleRender {
   }
 
   public reset() {
+    this.packetGeneration++
     this.queue.length = 0
     this.render.clearAll()
+    this.assDialogues.reset()
+  }
+
+  public readAssDialogues(generation: number, count: number) {
+    return this.assDialogues.read(generation, count)
+  }
+
+  public delegateAss(enabled: boolean) {
+    this.delegatedAss = enabled
+    if (enabled) this.render.clearAll()
   }
 
   public reopenDecoder(codecpar: pointer<AVCodecParameters>) {
+    this.reset()
+    this.delegatedAss = false
     this.options.codecpar = codecpar
     this.createDecoder()
     this.render.updateHeader(this.getAssHeader(codecpar))
