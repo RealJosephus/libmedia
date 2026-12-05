@@ -26,6 +26,7 @@
 import { AVCodecID } from '../codec'
 import { CodecId2MimeType } from '../stringEnum'
 import { H264Profile } from '../codecs/h264'
+import { hevcCodecString } from './hevcCodecString'
 import * as av1 from '../codecs/av1'
 import * as vp8 from '../codecs/vp8'
 import * as vp9 from '../codecs/vp9'
@@ -67,56 +68,8 @@ export default function getVideoCodec(codecpar: pointer<AVCodecParameters>, extr
     )
   }
   else if (codecId === AVCodecID.AV_CODEC_ID_HEVC) {
-    /**
-     * 
-     * hev1.[general_profile_space?general_profile_idc].[general_profile_compatibility_flags( 十六进制）][general_tier_flag general_level_idc][constraint_flags( 十六进制）]
-     * general_profile_space:
-     *  A -> 1
-     *  B -> 2
-     *  C -> 3
-     * empty -> 0
-     * 
-     * general_tier_flag:
-     *  L -> 0
-     *  H -> 1
-     * 
-     */
-
-    let generalProfileSpace = 0
-    let generalProfileCompatibilityFlags = 0
-    let generalTierFlag = 0
-    let constraintFlags = 0
-
-    if (extradata) {
-      if (naluUtil.isAnnexb(extradata)) {
-        extradata = hevc.annexbExtradata2AvccExtradata(extradata)
-      }
-      if (extradata.length > 13) {
-        generalProfileSpace = (extradata[1] >>> 6) & 0x03
-        generalTierFlag = (extradata[1] >>> 5) & 0x01
-        generalProfileCompatibilityFlags = extradata[2] | (extradata[3] << 8) | (extradata[4] << 16) | (extradata[5] << 24)
-        // constraintFlags 目前只能使用 4 个 bit
-        constraintFlags = extradata[6] & 0xf0
-      }
-    }
-
-    const generalProfileSpaceMap = {
-      0: '',
-      1: 'A',
-      2: 'B',
-      3: 'C'
-    }
-
-    codec = string.format(
-      '%s.%s%d.%x.%s%d.%x',
-      entry,
-      generalProfileSpaceMap[generalProfileSpace],
-      profile,
-      generalProfileCompatibilityFlags,
-      generalTierFlag === 0 ? 'L' : 'H',
-      level,
-      constraintFlags
-    )
+    if (extradata && naluUtil.isAnnexb(extradata)) extradata = hevc.annexbExtradata2AvccExtradata(extradata)
+    codec = hevcCodecString(entry, profile, level, extradata)
   }
   else if (codecId === AVCodecID.AV_CODEC_ID_VVC) {
     /**

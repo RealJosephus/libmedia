@@ -56,7 +56,6 @@ import {
   avMalloc,
   avMallocz,
   getAudioMimeType,
-  getVideoMimeType,
   isDolbyVision,
   getDolbyVisionMimeType
 } from '@libmedia/avutil'
@@ -128,6 +127,7 @@ import {
 import { type TaskOptions, Pipeline } from '@libmedia/avpipeline'
 
 import getMediaSource from '../function/getMediaSource'
+import getMseVideoType from '../function/getMseVideoType'
 
 export interface MSETaskOptions extends TaskOptions {
   isLive: boolean
@@ -510,16 +510,35 @@ export default class MSEPipeline extends Pipeline {
       mimeType = getAudioMimeType(codecpar)
     }
     else if (codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
-      mimeType = getVideoMimeType(codecpar)
-      if (isDolbyVision(codecpar) && getMediaSource().isTypeSupported(getDolbyVisionMimeType(codecpar))) {
-        mimeType = getDolbyVisionMimeType(codecpar)
-      }
+      mimeType = getMseVideoType(codecpar)?.mime
     }
 
     if (!mimeType) {
       logger.fatal('invalid stream')
     }
     return mimeType
+  }
+
+  private createMuxer(codecpar: pointer<AVCodecParameters>, ignoreEncryption = false) {
+    // All callers pass their own copy. Keep the emitted sample entry and the SourceBuffer type in agreement.
+    const hevc = codecpar.codecId === AVCodecID.AV_CODEC_ID_HEVC
+    let entry = ''
+    if (hevc) {
+      entry = getMseVideoType(codecpar)?.entry
+      if (!entry) logger.fatal('No supported HEVC sample entry for this stream')
+      codecpar.codecTag = mktag(entry)
+    }
+    return new OIsobmffFormat({
+      fragmentMode: Mp4FragmentMode.FRAME,
+      fragment: true,
+      fastOpen: true,
+      mp4Mode: Mp4Mode.MP4,
+      defaultBaseIsMoof: true,
+      reverseSpsInAvcc: !hevc || entry === 'hev1' || entry === 'dvhe',
+      ignoreEncryption,
+      hasTfra: false,
+      disableDolbyVision: !hevc && !(isDolbyVision(codecpar) && getMediaSource().isTypeSupported(getDolbyVisionMimeType(codecpar)))
+    })
   }
 
   private createSourceBuffer(mediaSource: MediaSource, codecpar: pointer<AVCodecParameters>) {
@@ -546,15 +565,7 @@ export default class MSEPipeline extends Pipeline {
       this.getMimeType(addressof(codecpar)),
       resource.enableRawMpeg ? 'sequence' : 'segments'
     )
-    const oformat = new OIsobmffFormat({
-      fragmentMode: Mp4FragmentMode.FRAME,
-      fragment: true,
-      fastOpen: true,
-      mp4Mode: Mp4Mode.MP4,
-      defaultBaseIsMoof: true,
-      reverseSpsInAvcc: true,
-      hasTfra: false
-    })
+    const oformat = this.createMuxer(addressof(codecpar))
     resource.oformatContext.oformat = oformat
     resource.timestampOffsetUpdated = false
     if (!resource.enableRawMpeg) {
@@ -573,16 +584,7 @@ export default class MSEPipeline extends Pipeline {
           this.getMimeType(addressof(resource.oformatContext.streams[0].codecpar)),
           resource.enableRawMpeg ? 'sequence' : 'segments'
         )
-        const oformat = new OIsobmffFormat({
-          fragmentMode: Mp4FragmentMode.FRAME,
-          fragment: true,
-          fastOpen: true,
-          mp4Mode: Mp4Mode.MP4,
-          defaultBaseIsMoof: true,
-          reverseSpsInAvcc: true,
-          ignoreEncryption: !hasCenc,
-          hasTfra: false
-        })
+        const oformat = this.createMuxer(addressof(resource.oformatContext.streams[0].codecpar), !hasCenc)
         resource.ignoreEncryption = !hasCenc
         resource.oformatContext.oformat = oformat
         resource.timestampOffsetUpdated = false
@@ -978,15 +980,7 @@ export default class MSEPipeline extends Pipeline {
   private resetResource(resource: MSEResource, task: SelfTask) {
     resource.bufferQueue.flush()
     resource.oformatContext.oformat.destroy(resource.oformatContext)
-    const oformat = new OIsobmffFormat({
-      fragmentMode: Mp4FragmentMode.FRAME,
-      fragment: true,
-      fastOpen: true,
-      mp4Mode: Mp4Mode.MP4,
-      defaultBaseIsMoof: true,
-      reverseSpsInAvcc: true,
-      hasTfra: false
-    })
+    const oformat = this.createMuxer(addressof(resource.oformatContext.streams[0].codecpar), resource.ignoreEncryption)
     resource.oformatContext.oformat = oformat
 
     const track = new Track()
@@ -1050,23 +1044,9 @@ export default class MSEPipeline extends Pipeline {
         unserializeAVCodecParameters(parameters, codecpar)
       }
 
-      let disableDolbyVision = true
-      if (isDolbyVision(codecpar) && getMediaSource().isTypeSupported(getDolbyVisionMimeType(codecpar))) {
-        disableDolbyVision = false
-      }
-
       const ioWriter = new IOWriter(1024 * 1024)
       const oformatContext = createAVOFormatContext()
-      const oformat = new OIsobmffFormat({
-        fragmentMode: Mp4FragmentMode.FRAME,
-        fragment: true,
-        fastOpen: true,
-        mp4Mode: Mp4Mode.MP4,
-        defaultBaseIsMoof: true,
-        reverseSpsInAvcc: true,
-        hasTfra: false,
-        disableDolbyVision
-      })
+      const oformat = this.createMuxer(codecpar)
 
       const bufferQueue = new SeekableWriteBuffer()
 
@@ -1210,21 +1190,7 @@ export default class MSEPipeline extends Pipeline {
 
         resource.track.reset()
 
-        let disableDolbyVision = true
-        if (isDolbyVision(codecpar) && getMediaSource().isTypeSupported(getDolbyVisionMimeType(codecpar))) {
-          disableDolbyVision = false
-        }
-
-        const oformat = new OIsobmffFormat({
-          fragmentMode: Mp4FragmentMode.FRAME,
-          fragment: true,
-          fastOpen: true,
-          mp4Mode: Mp4Mode.MP4,
-          defaultBaseIsMoof: true,
-          reverseSpsInAvcc: true,
-          hasTfra: false,
-          disableDolbyVision
-        })
+        const oformat = this.createMuxer(codecpar)
         resource.oformatContext.oformat = oformat
 
         if (resource.codecpar) {

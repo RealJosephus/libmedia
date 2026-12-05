@@ -46,10 +46,13 @@ export function parseDVDecoderConfigurationRecord(data: Uint8ArrayInterface) {
   dovi.blPresentFlag = buf & 0x01
 
   if (data.length >= 5) {
-    dovi.dvBlSignalCompatibilityId = (data[ptr++] >> 4) & 0x0f
+    const flags = data[ptr]
+    dovi.dvBlSignalCompatibilityId = (flags >> 4) & 0x0f
+    dovi.dvMdCompression = (flags >> 2) & 3
   }
   else {
     dovi.dvBlSignalCompatibilityId = 0
+    dovi.dvMdCompression = 0
   }
   return dovi
 }
@@ -64,8 +67,8 @@ export function writeDVDecoderConfigurationRecord(dovi: AVDOVIDecoderConfigurati
   bitWriter.writeU(1, dovi.elPresentFlag)
   bitWriter.writeU(1, dovi.blPresentFlag)
   bitWriter.writeU(4, dovi.dvBlSignalCompatibilityId & 0x0f)
-
-  bitWriter.writeU(28, 0)
+  bitWriter.writeU(2, dovi.dvMdCompression & 3)
+  bitWriter.writeU(26, 0)
   bitWriter.writeU(32, 0)
   bitWriter.writeU(32, 0)
   bitWriter.writeU(32, 0)

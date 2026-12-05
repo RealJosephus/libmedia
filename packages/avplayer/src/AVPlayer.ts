@@ -115,8 +115,7 @@ import {
   AVCodecParameterFlags,
   getVideoMimeType,
   getAudioMimeType,
-  isDolbyVision,
-  getDolbyVisionMimeType
+  isDolbyVision
 } from '@libmedia/avutil'
 
 import {
@@ -161,6 +160,7 @@ import createMessageChannel from './function/createMessageChannel'
 import type MSEPipeline from './mse/MSEPipeline'
 import StatsController from './StatsController'
 import getMediaSource from './function/getMediaSource'
+import getMseVideoType from './function/getMseVideoType'
 import { WebAudioDecoder, WebVideoDecoder } from '@libmedia/avcodec'
 import { readWasmResponse, resolveDecoderResource } from './function/resolveDecoderResource'
 import JitterBufferController from './JitterBufferController'
@@ -865,7 +865,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       const audioStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_AUDIO, true)
 
       // 检查音视频在 MediaSource 里面是否支持，不支持的只能使用 wasm 软解了
-      if (options.video && videoStream && !getMediaSource().isTypeSupported(getVideoMimeType(videoStream.codecpar))) {
+      const videoType = options.video && videoStream ? getMseVideoType(videoStream.codecpar) : undefined
+      if (options.video && videoStream && !videoType) {
         logger.warn(`can not support mse for codec: ${getVideoMimeType(videoStream.codecpar)}, taskId: ${this.taskId}`)
         return false
       }
@@ -893,7 +894,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       if (videoStream && options.video) {
         // 在支持 Dolby Vision 的设备上强制使用 mse
         if (isDolbyVision(videoStream.codecpar)
-          && getMediaSource().isTypeSupported(getDolbyVisionMimeType(videoStream.codecpar))
+          && videoType?.mime.includes('codecs="dv')
         ) {
           return true
         }
@@ -2151,7 +2152,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
                 }]
                 if (stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
                   config[0].videoCapabilities = [{
-                    contentType: getVideoMimeType(stream.codecpar),
+                    contentType: getMseVideoType(stream.codecpar)?.mime || getVideoMimeType(stream.codecpar),
                     encryptionScheme: digital2Tag(encryption.schemeType),
                     robustness: this.options.drmSystemOptions?.videoRobustness
                   }]
@@ -3917,7 +3918,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
             this.status = this.lastStatus
             logger.fatal('safari not support switch stream in mse, please use chrome')
           }
-          if (!getMediaSource().isTypeSupported(getVideoMimeType(stream.codecpar))) {
+          if (!getMseVideoType(stream.codecpar)) {
             this.status = this.lastStatus
             logger.fatal(`select video stream(${stream.index}) not support mse`)
           }

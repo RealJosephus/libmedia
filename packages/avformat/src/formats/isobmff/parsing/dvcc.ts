@@ -37,6 +37,10 @@ import { ISOM_DVCC_DVVC_SIZE, parseDVDecoderConfigurationRecord } from '../../is
 export default async function read(ioReader: IOReader, stream: AVStream, atom: Atom, isobmffContext: IsobmffContext) {
 
   const now = ioReader.getPos()
+  if (atom.size < 4) {
+    await ioReader.skip(atom.size)
+    return
+  }
 
   const buffer = await ioReader.readBuffer(Math.min(atom.size, ISOM_DVCC_DVVC_SIZE))
 

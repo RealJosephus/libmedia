@@ -97,6 +97,7 @@ export class AVDOVIDecoderConfigurationRecord {
   elPresentFlag: uint8
   blPresentFlag: uint8
   dvBlSignalCompatibilityId: uint8
+  dvMdCompression: uint8
 }
 
 

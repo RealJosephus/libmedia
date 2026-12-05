@@ -64,7 +64,12 @@ const AVCodecID2Tag = {
 
 function getTag(codecpar: AVCodecParameters, isobmffContext: IsobmffContext): BoxType {
   if (codecpar.codecTag) {
-    return digital2Tag(codecpar.codecTag) as BoxType
+    const entry = digital2Tag(codecpar.codecTag)
+    if (isobmffContext.disableDolbyVision && codecpar.codecId === AVCodecID.AV_CODEC_ID_HEVC) {
+      if (entry === 'dvh1') return BoxType.HVC1
+      if (entry === 'dvhe') return BoxType.HEV1
+    }
+    return entry as BoxType
   }
   let tag = AVCodecID2Tag[codecpar.codecId]
   if (!tag) {
@@ -408,6 +413,9 @@ function writeVideoTagCodecpar(ioWriter: IOWriterSync, stream: AVStream, isobmff
   else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_AV1) {
     av1c(ioWriter, stream, isobmffContext)
   }
+  if (!isobmffContext.disableDolbyVision && isDolbyVision(addressof(stream.codecpar))) {
+    dvcc(ioWriter, stream, isobmffContext)
+  }
 }
 
 function writeEncvTag(ioWriter: IOWriterSync, stream: AVStream, isobmffContext: IsobmffContext) {
@@ -438,10 +446,6 @@ function writeVideoTag(ioWriter: IOWriterSync, stream: AVStream, isobmffContext:
 
   writeVideoTagHeader(ioWriter, stream, isobmffContext)
   writeVideoTagCodecpar(ioWriter, stream, isobmffContext)
-  if (tag === BoxType.DVH1) {
-    dvcc(ioWriter, stream, isobmffContext)
-  }
-
   colr(ioWriter, stream, isobmffContext)
   writeStaticHdr(ioWriter, stream)
   pasp(ioWriter, stream, isobmffContext)

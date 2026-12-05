@@ -91,6 +91,8 @@ export const tag2CodecId = {
   [mktag('avc3')]: AVCodecID.AV_CODEC_ID_H264,
   [mktag('hev1')]: AVCodecID.AV_CODEC_ID_HEVC,
   [mktag('hvc1')]: AVCodecID.AV_CODEC_ID_HEVC,
+  [mktag('dvh1')]: AVCodecID.AV_CODEC_ID_HEVC,
+  [mktag('dvhe')]: AVCodecID.AV_CODEC_ID_HEVC,
   [mktag('vvc1')]: AVCodecID.AV_CODEC_ID_VVC,
   [mktag('vvi1')]: AVCodecID.AV_CODEC_ID_VVC,
 

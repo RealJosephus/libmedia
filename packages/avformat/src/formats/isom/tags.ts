@@ -36,7 +36,7 @@ export const codecIsobmffVideoTags: Record<uint32, AVCodecID> = {
   [mktagle('hev1')]: AVCodecID.AV_CODEC_ID_HEVC,
   [mktagle('hvc1')]: AVCodecID.AV_CODEC_ID_HEVC,
   [mktagle('dvhe')]: AVCodecID.AV_CODEC_ID_HEVC,
-  [mktagle('hev1')]: AVCodecID.AV_CODEC_ID_HEVC,
+  [mktagle('dvh1')]: AVCodecID.AV_CODEC_ID_HEVC,
 
   [mktagle('avc1')]: AVCodecID.AV_CODEC_ID_H264,
   [mktagle('avc2')]: AVCodecID.AV_CODEC_ID_H264,

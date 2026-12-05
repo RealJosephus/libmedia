@@ -67,6 +67,7 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
 
     if (tag2CodecId[type]) {
       stream.codecpar.codecId = tag2CodecId[type]
+      if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_HEVC) stream.codecpar.codecTag = type
     }
 
     streamContext.format = type
