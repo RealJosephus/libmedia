@@ -26,6 +26,7 @@
 import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
 import { isFontAttachment, restoreNonFontAttachments } from './matroska/attachmentData'
+import { matroskaAssDialogue, matroskaAssHeader } from './matroska/assDialogue'
 import { EBMLId, MATROSKABlockAddIdType, MATROSKALacingMode, MATROSKATrackEncodingComp, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
 import type { Additions, ClusterIndex, MatroskaContext, TrackEntry } from './matroska/type'
 import { EbmlSyntaxAttachments, EbmlSyntaxBlockGroup, EbmlSyntaxChapters, EbmlSyntaxCluster, EbmlSyntaxCues, EbmlSyntaxHeadSeek,
@@ -92,8 +93,7 @@ import {
   is,
   object,
   text,
-  isDef,
-  string
+  isDef
 } from '@libmedia/common'
 
 import {
@@ -101,22 +101,6 @@ import {
   BufferReader
 } from '@libmedia/common/io'
 import { parseDVDecoderConfigurationRecord } from './isom/dovi'
-
-/**
- * 毫秒时间戳转 hh:mm:ss.mill
- * 
- * @param time 
- */
-function int642HHColonDDColonSSDotMill(time: int64) {
-  if (time < 0) {
-    time = 0n
-  }
-  const ms = Math.round(static_cast<int32>(time % 1000n) / 10)
-  const secs = static_cast<int32>(time / 1000n % 60n)
-  const mins = static_cast<int32>(time / 1000n / 60n % 60n)
-  const hours = static_cast<int32>(time / 1000n / 3600n)
-  return string.format('%s:%02d:%02d.%02d', hours, mins, secs, ms)
-}
 
 export interface IMatroskaFormatOptions {
   deferFontAttachments?: boolean
@@ -307,47 +291,13 @@ export default class IMatroskaFormat extends IFormat {
           stream.codecpar.codecId = codecId || AVCodecID.AV_CODEC_ID_NONE
         }
 
-        if (track.codecPrivate?.data && (track.codecPrivate.size - static_cast<int64>(extradataOffset)) > 0) {
-          let codecPrivateData = track.codecPrivate.data.subarray(extradataOffset)
-
-          if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_SSA
-            || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ASS
-          ) {
-            track.ass = {
-              hasLayer: false
-            }
-            const header = text.decode(codecPrivateData)
-            let lines = header.split(/\r?\n/)
-            let format: string
-            for (let i = 0; i < lines.length; i++) {
-              if (lines[i].trim() === '[Events]') {
-                if (lines[i + 1] && /^Format:/.test(lines[i + 1])) {
-                  format = lines[i + 1]
-                }
-                lines = lines.slice(0, i)
-                break
-              }
-            }
-            if (format) {
-              format = format.replace(/^Format:/, '')
-              const list = format.split(',').map((v) => v.trim()).filter((v) => v !== 'Start' && v !== 'End')
-              track.ass.hasLayer = list[0] === 'Layer'
-              if (track.ass.hasLayer) {
-                list.splice(1, 0, 'Start', 'End')
-              }
-              else {
-                list.unshift('End')
-                list.unshift('Start')
-              }
-              format = `Format: ${list.join(', ')}`
-            }
-            // add the default Events Format
-            lines.push('[Events]')
-            lines.push(format || 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text')
-            if (!format) {
-              track.ass.hasLayer = true
-            }
-            codecPrivateData = text.encode(lines.join('\n'))
+        const styledSubtitle = stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_SSA || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ASS
+        if (styledSubtitle || (track.codecPrivate?.data && track.codecPrivate.size > static_cast<int64>(extradataOffset))) {
+          let codecPrivateData = track.codecPrivate?.data?.subarray(extradataOffset) ?? new Uint8Array()
+          if (styledSubtitle) {
+            const { ssa, header } = matroskaAssHeader(text.decode(codecPrivateData), track.codecId)
+            track.ass = { ssa }
+            codecPrivateData = text.encode(header)
           }
 
           if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) {
@@ -799,21 +749,9 @@ export default class IMatroskaFormat extends IFormat {
 
     const context = text.decode(getAVPacketData(avpacket))
 
-    const list = context.split(',').map((v) => v.trim())
-    // 去掉 readOrder
-    list.shift()
-    const start = int642HHColonDDColonSSDotMill(avRescaleQ(avpacket.pts, avpacket.timeBase, AV_MILLI_TIME_BASE_Q))
-    const end = int642HHColonDDColonSSDotMill(avRescaleQ(avpacket.pts + avpacket.duration, avpacket.timeBase, AV_MILLI_TIME_BASE_Q))
-
-    if (track.ass.hasLayer) {
-      list.splice(1, 0, start, end)
-    }
-    else {
-      list.unshift(end)
-      list.unshift(start)
-    }
-
-    const buffer = text.encode(`Dialogue: ${list.join(',')}`)
+    const start = avRescaleQ(avpacket.pts, avpacket.timeBase, AV_MILLI_TIME_BASE_Q)
+    const end = avRescaleQ(avpacket.pts + avpacket.duration, avpacket.timeBase, AV_MILLI_TIME_BASE_Q)
+    const buffer = text.encode(matroskaAssDialogue(context, start, end, !!track.ass.ssa))
 
     const data: pointer<uint8> = avMalloc(buffer.length)
     memcpyFromUint8Array(data, buffer.length, buffer)

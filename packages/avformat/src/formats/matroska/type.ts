@@ -194,7 +194,7 @@ export interface TrackEntry {
   lastPts?: int64
 
   ass?: {
-    hasLayer?: boolean
+    ssa?: boolean
     order?: number
     popIndex?: number[]
   }
