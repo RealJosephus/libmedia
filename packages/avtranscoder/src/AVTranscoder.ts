@@ -738,7 +738,11 @@ export default class AVTranscoder extends Emitter implements ControllerObserver 
 
     newStream.timeBase.den = stream.timeBase.den
     newStream.timeBase.num = stream.timeBase.num
-    newStream.codecpar.codecTag = 0
+    // In a stream copy the HEVC parameter sets stay in their original location.
+    if (!copy || task.iformat !== AVFormat.ISOBMFF || task.oformat !== AVFormat.ISOBMFF
+      || stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_HEVC) {
+      newStream.codecpar.codecTag = 0
+    }
     if (newStream.timeBase.num > 1) {
       if (newStream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {
         this.changeAVStreamTimebase(newStream, { num: 1, den: newStream.codecpar.sampleRate })
