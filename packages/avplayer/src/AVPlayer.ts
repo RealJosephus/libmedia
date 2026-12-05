@@ -1195,6 +1195,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private async replayTo(timestamp: int64) {
+    if (defined(ENABLE_SUBTITLE_RENDER)) await this.subtitleRender?.beforeSeek()
 
     let seekedTimestamp = NOPTS_VALUE_BIGINT
 
@@ -1295,7 +1296,6 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
 
     if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-      this.subtitleRender.reset()
       this.subtitleRender.start()
     }
   }
@@ -2979,6 +2979,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       await options.onBeforeSeek()
     }
 
+    if (defined(ENABLE_SUBTITLE_RENDER)) await this.subtitleRender?.beforeSeek()
+
     let seekedTimestamp = NOPTS_VALUE_BIGINT
 
     if (defined(ENABLE_PROTOCOL_DASH) && this.isDash()
@@ -3084,7 +3086,6 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       }
     }
     if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-      this.subtitleRender.reset()
       this.subtitleRender.start()
     }
   }
@@ -3712,7 +3713,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender && this.selectedSubtitleStream) {
       const render = this.subtitleRender
       const stream = this.selectedSubtitleStream
-      render.stop()
+      render.setEnabled(enable)
       if (enable) {
         const current = () => this.subtitleUpdateId === request && this.subtitleRender === render
           && this.selectedSubtitleStream === stream && this.status !== AVPlayerStatus.DESTROYING && this.status !== AVPlayerStatus.DESTROYED
@@ -3721,9 +3722,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           const external = this.externalSubtitleTasks.find(task => task.streamId === stream.id)
           if (external) {
             const time = this.currentTime - render.getDelay()
+            await render.beforeSeek()
             await AVPlayer.DemuxerThread.seek(external.taskId, time < 0n ? 0n : time, AVSeekFlags.FRAME)
             if (current()) {
-              render.reset()
               render.start()
             }
           }
@@ -4225,12 +4226,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         this.status = AVPlayerStatus.CHANGING
         this.fire(eventType.CHANGING, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, id, selectedIndex])
 
+        await this.subtitleRender?.beforeSeek()
         await AVPlayer.IOThread.selectSubtitle(this.taskId, id)
         if (this.subtitleTaskId) {
           await AVPlayer.DemuxerThread.seek(this.subtitleTaskId, this.currentTime, AVSeekFlags.TIMESTAMP)
         }
         if (this.subtitleRender) {
-          this.subtitleRender.reset()
           this.subtitleRender.start()
         }
         this.status = this.lastStatus
@@ -4248,6 +4249,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           this.status = AVPlayerStatus.CHANGING
           this.fire(eventType.CHANGING, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, stream.id, lastSelectStreamId])
 
+          await this.subtitleRender.beforeSeek()
           this.subtitleRender.reopenDecoder(stream.codecpar)
 
           const externalTask = this.externalSubtitleTasks.find((task) => {

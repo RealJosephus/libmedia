@@ -25,6 +25,7 @@
 
 import AssRender from './AssRender'
 import AssDialogueBuffer from './AssDialogueBuffer'
+import SubtitlePacketReader from './SubtitlePacketReader'
 import { type AssEvent, AssEventType, ass } from '@libmedia/avformat/internal'
 import { parseEffect } from 'ass-compiler/src/parser/effect'
 import { parseText } from 'ass-compiler/src/parser/text'
@@ -232,7 +233,7 @@ export default class SubtitleRender {
 
   private options: SubtitleRenderOptions
 
-  private pulling: boolean
+  private packets = new SubtitlePacketReader()
 
   private formats: string[]
 
@@ -244,11 +245,11 @@ export default class SubtitleRender {
   private assDialogues = new AssDialogueBuffer()
   private delegatedAss = false
   private packetGeneration = 0
+  private enabled = true
 
   constructor(options: SubtitleRenderOptions) {
     this.options = object.extend({}, options)
     this.ended = false
-    this.pulling = false
     this.queue = []
     this.delay = 0n
     this.demuxer2SubtitleRenderChannels = new Map()
@@ -377,14 +378,14 @@ export default class SubtitleRender {
     return this.text2AssEvent(text, start, end)
   }
 
-  private async pull() {
-    if (this.pulling && !this.ended) {
-      return
-    }
-    this.pulling = true
+  private pull() {
     const currentPort = this.currentPort
     const generation = this.packetGeneration
-    let avpacket = await this.leftPorts.get(this.currentPort).request<pointer<AVPacketRef> | AVPacketSerialize>('pull')
+    return this.packets.read<pointer<AVPacketRef> | AVPacketSerialize>(this.leftPorts.get(currentPort),
+      packet => this.consumePacket(packet, currentPort, generation))
+  }
+
+  private consumePacket(avpacket: pointer<AVPacketRef> | AVPacketSerialize, currentPort: string, generation: number) {
     if (is.object(avpacket)) {
       avpacket = unserializeAVPacket(avpacket as AVPacketSerialize, this.avpacketPool?.alloc()) as pointer<AVPacketRef>
     }
@@ -419,7 +420,6 @@ export default class SubtitleRender {
         destroyAVPacket(avpacket)
       }
     }
-    this.pulling = false
   }
 
   public getDemuxerPort(taskId: string) {
@@ -434,10 +434,16 @@ export default class SubtitleRender {
   }
 
   public start() {
+    if (!this.enabled) return
+    this.ended = false
     if (!this.loop.isStarted()) {
       this.loop.start()
     }
-    this.ended = false
+  }
+
+  public setEnabled(enabled: boolean) {
+    this.enabled = enabled
+    this.stop()
   }
 
   public stop() {
@@ -447,6 +453,12 @@ export default class SubtitleRender {
 
   public pause() {
     this.loop.stop()
+  }
+
+  public async beforeSeek() {
+    this.pause()
+    this.reset()
+    await this.packets.cancel(this.leftPorts.get(this.currentPort))
   }
 
   public reset() {
@@ -482,9 +494,6 @@ export default class SubtitleRender {
   }
 
   public setDemuxTask(taskId: string) {
-    if (this.currentPort !== taskId) {
-      this.pulling = false
-    }
     this.currentPort = taskId
   }
 

@@ -661,6 +661,15 @@ export default class DemuxPipeline extends Pipeline {
       ipcPort.streamIndex = streamIndex
       ipcPort.on(REQUEST, async (request: RpcMessage) => {
         switch (request.method) {
+          case 'cancelPull': {
+            const pending = task.cacheRequests.get(ipcPort.streamIndex)
+            if (pending) {
+              task.cacheRequests.delete(ipcPort.streamIndex)
+              ipcPort.reply(pending, IOError.AGAIN)
+            }
+            ipcPort.reply(request)
+            break
+          }
           case 'pull': {
             const cacheAVPackets = task.cacheAVPackets.get(ipcPort.streamIndex)
             if (cacheAVPackets.length) {
