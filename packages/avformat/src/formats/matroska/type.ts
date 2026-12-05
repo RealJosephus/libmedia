@@ -240,6 +240,8 @@ export interface Chapters {
 export interface CuePointPos {
   track?: uint32
   pos?: int64
+  relative?: int64
+  duration?: int64
 }
 
 export interface CuePoint {

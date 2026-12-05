@@ -574,6 +574,14 @@ export const EbmlSyntaxCuePointPos: Partial<Record<EBMLId, EbmlSyntax<CuePointPo
   [EBMLId.CUE_CLUSTER_POSITION]: {
     type: EbmlType.UINT64,
     filedName: 'pos'
+  },
+  [EBMLId.CUE_RELATIVE_POSITION]: {
+    type: EbmlType.UINT64,
+    filedName: 'relative'
+  },
+  [EBMLId.CUE_DURATION]: {
+    type: EbmlType.UINT64,
+    filedName: 'duration'
   }
 }
 

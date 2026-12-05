@@ -27,8 +27,9 @@ import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
 import { isFontAttachment, restoreNonFontAttachments } from './matroska/attachmentData'
 import { matroskaAssDialogue, matroskaAssHeader } from './matroska/assDialogue'
+import { subtitlesAtSeek, type IndexedSubtitle } from './matroska/subtitleCues'
 import { EBMLId, MATROSKABlockAddIdType, MATROSKALacingMode, MATROSKATrackEncodingComp, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
-import type { Additions, ClusterIndex, MatroskaContext, TrackEntry } from './matroska/type'
+import type { Additions, Cluster, ClusterIndex, MatroskaContext, TrackEntry } from './matroska/type'
 import { EbmlSyntaxAttachments, EbmlSyntaxBlockGroup, EbmlSyntaxChapters, EbmlSyntaxCluster, EbmlSyntaxCues, EbmlSyntaxHeadSeek,
   EbmlSyntaxHeader, EbmlSyntaxInfo, EbmlSyntaxTags, EbmlSyntaxTracks, parseEbmlSyntax, readEbmlId, readVInt, readVInt64,
   readVSint
@@ -111,6 +112,7 @@ export default class IMatroskaFormat extends IFormat {
   public type: AVFormat = AVFormat.MATROSKA
 
   private context: MatroskaContext
+  private seekSubtitles: IndexedSubtitle[] = []
 
   private blockReader: BufferReader
 
@@ -758,28 +760,28 @@ export default class IMatroskaFormat extends IFormat {
     addAVPacketData(avpacket, data, buffer.length)
   }
 
-  private async parseBlock(formatContext: AVIFormatContext, packet: pointer<AVPacket>) {
+  private async parseBlock(formatContext: AVIFormatContext, packet: pointer<AVPacket>, cluster = this.context.currentCluster, cue?: IndexedSubtitle) {
 
-    const buffer = this.context.currentCluster.block?.data || this.context.currentCluster.blockGroup.block.data
-    let basePos = this.context.currentCluster.block?.pos
+    const buffer = cluster.block?.data || cluster.blockGroup.block.data
+    let basePos = cluster.block?.pos
     if (basePos < 0) {
-      basePos = this.context.currentCluster.blockGroup.block.pos
+      basePos = cluster.blockGroup.block.pos
     }
 
     let isKey = -1
     let additions: Additions
     let duration = 0n
 
-    if (this.context.currentCluster.blockGroup?.block) {
-      additions = this.context.currentCluster.blockGroup.additions
-      if (this.context.currentCluster.blockGroup.reference) {
-        isKey = this.context.currentCluster.blockGroup.reference.length === 0 ? 1 : 0
+    if (cluster.blockGroup?.block) {
+      additions = cluster.blockGroup.additions
+      if (cluster.blockGroup.reference) {
+        isKey = cluster.blockGroup.reference.length === 0 ? 1 : 0
       }
       else {
         isKey = 1
       }
-      if (this.context.currentCluster.blockGroup.duration) {
-        duration = this.context.currentCluster.blockGroup.duration
+      if (cluster.blockGroup.duration) {
+        duration = cluster.blockGroup.duration
       }
     }
 
@@ -793,6 +795,7 @@ export default class IMatroskaFormat extends IFormat {
     const now = this.blockReader.getPos()
 
     const trackNumber = static_cast<uint32>(await readVInt64(this.blockReader, 8))
+    if (cue && cue.track !== trackNumber) return errorType.EAGAIN
 
     const stream = findStreamByTrackNumber(formatContext.streams, trackNumber)
 
@@ -876,8 +879,8 @@ export default class IMatroskaFormat extends IFormat {
     }
 
     // 纳秒时间戳
-    let pts = (this.context.currentCluster.timeCode + static_cast<int64>((timestamp * trackTimestampScale) as float))
-      * static_cast<int64>(this.context.info.timestampScale)
+    const blockTime = cue ? cue.time : cluster.timeCode + static_cast<int64>((timestamp * trackTimestampScale) as float)
+    let pts = blockTime * static_cast<int64>(this.context.info.timestampScale)
     if (track.codecDelay) {
       pts -= track.codecDelay
     }
@@ -885,7 +888,8 @@ export default class IMatroskaFormat extends IFormat {
     pts /= 1000n
     pts = avRescaleQ(pts, AV_TIME_BASE_Q, stream.timeBase)
 
-    duration = static_cast<int64>((static_cast<int32>(duration) * trackTimestampScale) as float) * static_cast<int64>(this.context.info.timestampScale)
+    const durationTicks = duration ? static_cast<int64>((static_cast<int32>(duration) * trackTimestampScale) as float) : cue?.duration ?? 0n
+    duration = durationTicks * static_cast<int64>(this.context.info.timestampScale)
     duration /= 1000n
     duration = avRescaleQ(duration, AV_TIME_BASE_Q, stream.timeBase)
 
@@ -965,11 +969,11 @@ export default class IMatroskaFormat extends IFormat {
       }
     }
 
-    this.context.currentCluster.block = {
+    cluster.block = {
       pos: -1n,
       size: -1n
     }
-    this.context.currentCluster.blockGroup = {
+    cluster.blockGroup = {
       block: null
     }
 
@@ -1090,6 +1094,10 @@ export default class IMatroskaFormat extends IFormat {
 
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
     try {
+      while (this.seekSubtitles.length) {
+        const cue = this.seekSubtitles.shift()
+        if (await this.readIndexedSubtitle(formatContext, avpacket, cue) === 0) return 0
+      }
       return await this.readAVPacket_(formatContext, avpacket)
     }
     catch (error) {
@@ -1100,6 +1108,39 @@ export default class IMatroskaFormat extends IFormat {
         return errorType.DATA_INVALID
       }
       return formatContext.ioReader.error
+    }
+  }
+
+  private async readIndexedSubtitle(formatContext: AVIFormatContext, packet: pointer<AVPacket>, cue: IndexedSubtitle) {
+    const io = formatContext.ioReader, resume = io.getPos()
+    try {
+      await io.seek(this.context.segmentStart + cue.cluster)
+      if (await readEbmlId(formatContext, this.context.header.maxIdLength) !== EBMLId.CLUSTER) return errorType.EAGAIN
+      const size = await readVInt64(io, 8)
+      const start = io.getPos()
+      if (cue.relative < 0n || cue.relative >= size) return errorType.EAGAIN
+      await io.seek(start + cue.relative)
+      const id = await readEbmlId(formatContext, this.context.header.maxIdLength)
+      const length = await readVInt64(io, 8)
+      if (length <= 0n || length > 0x7fffffffn || io.getPos() + length > start + size) return errorType.EAGAIN
+      const cluster: Cluster = { timeCode: 0n, pos: start, block: { pos: -1n, size: -1n }, blockGroup: { block: null } }
+      if (id === EBMLId.BLOCK_GROUP) {
+        await parseEbmlSyntax(formatContext, length, EbmlSyntaxBlockGroup, cluster.blockGroup)
+        if (!cluster.blockGroup.block?.data) return errorType.EAGAIN
+      }
+      else if (id === EBMLId.SIMPLE_BLOCK) {
+        cluster.block = { pos: io.getPos(), size: length, data: await io.readBuffer(static_cast<int32>(length)) }
+      }
+      else return errorType.EAGAIN
+      return await this.parseBlock(formatContext, packet, cluster, cue)
+    }
+    catch (error) {
+      if (io.flags & IOFlags.ABORT) throw error
+      logger.warn('ignoring an unreadable subtitle cue position')
+      return errorType.EAGAIN
+    }
+    finally {
+      await io.seek(resume)
     }
   }
 
@@ -1184,6 +1225,7 @@ export default class IMatroskaFormat extends IFormat {
   public async seek(formatContext: AVIFormatContext, stream: AVStream, timestamp: int64, flags: int32): Promise<int64> {
 
     const now = formatContext.ioReader.getPos()
+    this.seekSubtitles.length = 0
 
     if (flags & AVSeekFlags.BYTE) {
       await formatContext.ioReader.seek(timestamp)
@@ -1227,6 +1269,13 @@ export default class IMatroskaFormat extends IFormat {
     }
 
     if (pos !== NOPTS_VALUE_BIGINT) {
+      const tracks = this.context.tracks?.entry.filter(t => t.type === MATROSKATrackType.SUBTITLE)
+      if (tracks?.length && this.context.cues?.entry.length) {
+        const target = pts * 1000n / static_cast<int64>(this.context.info.timestampScale)
+        const seek = subtitlesAtSeek(this.context.cues.entry, new Set(tracks.map(t => t.number)), target, pos - this.context.segmentStart)
+        this.seekSubtitles = seek.blocks
+        pos = seek.cluster + this.context.segmentStart
+      }
       await formatContext.ioReader.seek(pos)
       return now
     }
