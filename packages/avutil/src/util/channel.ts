@@ -47,7 +47,7 @@ export function copyChannelLayout(dst: pointer<AVChannelLayout>, src: pointer<AV
   unInitChannelLayout(dst)
   memcpy(dst, src, sizeof(accessof(src)))
   if (src.order === AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM && src.u.map) {
-    const bytes = reinterpret_cast<size>(src.nbChannels as uint32) * sizeof(accessof(src.u.map))
+    const bytes = static_cast<size>(src.nbChannels) * sizeof(accessof(src.u.map))
     dst.u.map = avMallocz(bytes)
     memcpy(dst.u.map, src.u.map, bytes)
   }
