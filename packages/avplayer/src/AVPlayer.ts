@@ -30,6 +30,7 @@ import {
   VideoDecodePipeline,
   AudioRenderPipeline,
   VideoRenderPipeline,
+  playbackPaths,
   Stats
 } from '@libmedia/avpipeline'
 
@@ -4402,6 +4403,11 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    */
   public getStats() {
     return this.GlobalData.stats
+  }
+
+  /** Current playback backends. WebCodecs does not guarantee hardware decoding. */
+  public getPlaybackPaths() {
+    return playbackPaths(this.GlobalData.stats, this.isMSE(), !!this.selectedVideoStream, !!this.selectedAudioStream)
   }
 
   /**

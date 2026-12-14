@@ -75,6 +75,7 @@ import {
 
 import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
+import { DecoderPath } from './PlaybackPaths'
 import takeAudioBatch from './takeAudioBatch'
 import type { Data } from '@libmedia/common'
 
@@ -120,6 +121,7 @@ export default class AudioDecodePipeline extends Pipeline {
       onReceiveAudioData(audioData) {
         const avframe = audioData2AVFrame(audioData, task.avframePool.alloc())
         task.frameCaches.push(avframe)
+        task.stats.audioDecoderPath = DecoderPath.WebCodecs
         task.stats.audioFrameDecodeCount++
         task.stats.audioFrameDecodeIntervalMax = Math.max(
           getTimestamp() - task.lastDecodeTimestamp,
@@ -135,6 +137,7 @@ export default class AudioDecodePipeline extends Pipeline {
       resource: resource,
       onReceiveAVFrame(avframe) {
         task.frameCaches.push(reinterpret_cast<pointer<AVFrameRef>>(avframe))
+        task.stats.audioDecoderPath = DecoderPath.WASM
         task.stats.audioFrameDecodeCount++
         task.stats.audioFrameDecodeIntervalMax = Math.max(
           getTimestamp() - task.lastDecodeTimestamp,

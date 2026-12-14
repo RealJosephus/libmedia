@@ -101,6 +101,7 @@ import {
 
 import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
+import { DecoderPath } from './PlaybackPaths'
 import { DecoderStartup } from './DecoderStartup'
 import { VideoFrameWindow } from './VideoFrameWindow'
 
@@ -264,6 +265,7 @@ export default class VideoDecodePipeline extends Pipeline {
         }
         task.firstDecoded = true
         task.frameCaches.push(frame)
+        task.stats.videoDecoderPath = DecoderPath.WebCodecs
         task.stats.videoFrameDecodeCount++
         if (task.lastDecodeTimestamp !== NOPTS_VALUE) {
           task.stats.videoFrameDecodeIntervalMax = Math.max(
@@ -286,6 +288,7 @@ export default class VideoDecodePipeline extends Pipeline {
       onReceiveAVFrame(avframe) {
         task.firstDecoded = true
         task.frameCaches.push(reinterpret_cast<pointer<AVFrameRef>>(avframe))
+        task.stats.videoDecoderPath = DecoderPath.WASM
         task.stats.videoFrameDecodeCount++
         if (task.lastDecodeTimestamp !== NOPTS_VALUE) {
           task.stats.videoFrameDecodeIntervalMax = Math.max(

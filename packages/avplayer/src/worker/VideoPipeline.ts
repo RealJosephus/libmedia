@@ -104,6 +104,8 @@ export default class VideoPipeline {
         result.push({
           taskId: key,
           stats: {
+            videoDecoderPath: stats.videoDecoderPath,
+            videoRenderPath: stats.videoRenderPath,
             videoFrameDecodeCount: stats.videoFrameDecodeCount,
             videoFrameDecodeIntervalMax: stats.videoFrameDecodeIntervalMax,
             videoDecodeErrorPacketCount: stats.videoDecodeErrorPacketCount,

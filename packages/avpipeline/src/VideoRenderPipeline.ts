@@ -84,6 +84,7 @@ import {
 
 import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
+import { RenderPath } from './PlaybackPaths'
 
 import type { AlphaVideoFrame } from './struct/type'
 import { isAlphaVideoFrame } from './util'
@@ -366,6 +367,7 @@ export default class VideoRenderPipeline extends Pipeline {
 
     task.renderCreating = true
     task.renderRedyed = false
+    task.stats.videoRenderPath = 0
 
     if (task.render) {
       task.render.destroy()
@@ -481,6 +483,9 @@ export default class VideoRenderPipeline extends Pipeline {
       task.render.enableVerticalFlip(task.flipVertical ?? false)
       task.render.render(frame, (frame as AlphaVideoFrame).alpha)
       task.render.clear()
+      task.stats.videoRenderPath = task.render instanceof WritableStreamRender ? RenderPath.WritableStream
+        : task.render instanceof CanvasImageRender ? RenderPath.Canvas2D
+          : defined(ENABLE_WEBGPU) && task.render instanceof WebGPURender ? RenderPath.WebGPU : RenderPath.WebGL
     }
     catch (error) {
       if (defined(ENABLE_WEBGPU)) {

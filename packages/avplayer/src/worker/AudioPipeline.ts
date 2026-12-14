@@ -104,6 +104,7 @@ export default class AudioPipeline {
         result.push({
           taskId: key,
           stats: {
+            audioDecoderPath: stats.audioDecoderPath,
             audioFrameDecodeCount: stats.audioFrameDecodeCount,
             audioFrameDecodeIntervalMax: stats.audioFrameDecodeIntervalMax,
             audioDecodeErrorPacketCount: stats.audioDecodeErrorPacketCount,

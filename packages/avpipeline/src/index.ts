@@ -52,6 +52,7 @@ export {
 } from './VideoRenderPipeline'
 
 export { type AlphaVideoFrame } from './struct/type'
+export { playbackPaths } from './PlaybackPaths'
 export {
   JitterBuffer,
   default as Stats

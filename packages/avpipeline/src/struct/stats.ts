@@ -279,4 +279,7 @@ export default class Stats {
   audioPacketBatches: int32
   /** Number of shared-memory replies containing multiple already decoded audio frames. */
   audioFrameBatches: int32
+  videoDecoderPath: int32
+  audioDecoderPath: int32
+  videoRenderPath: int32
 }
