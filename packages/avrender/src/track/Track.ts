@@ -98,7 +98,9 @@ export default class Track {
     this.sourceBuffer = sourceBuffer
     this.sourceBuffer.addEventListener('bufferedchange', this.bufferedChange)
     this.sourceBuffer.onupdateend = () => {
-
+      // abort() queues updateend. A seek may already have started a remove or
+      // append by the time that old event arrives. Only drain an idle buffer.
+      if (this.sourceBuffer !== sourceBuffer || sourceBuffer.updating) return
       if (this.paddingCallback) {
         this.paddingCallback()
         this.paddingCallback = null

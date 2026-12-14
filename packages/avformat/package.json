@@ -52,6 +52,12 @@
       "default": "./dist/esm/formats/IAssFormat.js",
       "types": "./dist/esm/formats/IAssFormat.d.ts"
     },
+    "./IDtsFormat": {
+      "import": "./dist/esm/formats/IDtsFormat.js",
+      "require": "./dist/cjs/formats/IDtsFormat.cjs",
+      "default": "./dist/esm/formats/IDtsFormat.js",
+      "types": "./dist/esm/formats/IDtsFormat.d.ts"
+    },
     "./IFlacFormat": {
       "import": "./dist/esm/formats/IFlacFormat.js",
       "require": "./dist/cjs/formats/IFlacFormat.cjs",

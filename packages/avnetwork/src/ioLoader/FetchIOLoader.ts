@@ -160,10 +160,13 @@ export default class FetchIOLoader extends IOLoader {
 
     if (!this.options.isLive && !this.options.disableSegment) {
       let totalSize = await this.getTotalSize('HEAD')
-      if (!totalSize) {
+      if (!totalSize && !this.aborted) {
         totalSize = await this.getTotalSize('Get', {
           range: 'bytes=0-1'
         })
+      }
+      if (this.aborted) {
+        return IOError.ABORT
       }
       if (totalSize <= 2) {
         totalSize = 0
@@ -291,6 +294,9 @@ export default class FetchIOLoader extends IOLoader {
       }
     }
     catch (error) {
+      if (this.aborted || params.signal?.aborted) {
+        return
+      }
       if (this.retryCount < this.options.retryCount && (!this.options.isLive || !this.receivedLength)) {
         this.retryCount++
         this.status = IOLoaderStatus.CONNECTING
@@ -311,6 +317,9 @@ export default class FetchIOLoader extends IOLoader {
 
   private async readInterval(buffer: Uint8ArrayInterface, preLen: int32 = 0): Promise<number> {
 
+    if (this.aborted) {
+      return IOError.END
+    }
     let pos = 0
 
     while (this.buffers.length && pos < buffer.length) {
@@ -437,15 +446,16 @@ export default class FetchIOLoader extends IOLoader {
 
   public async abort() {
     this.abortSleep()
-    if (!this.reader) {
-      return
-    }
-    await this.reader.cancel()
-    if (this.abortController) {
-      this.abortController.abort()
-      this.abortController = null
-    }
+    this.abortController?.abort()
+    this.abortController = null
+    const reader = this.reader
     this.reader = null
+    try {
+      await reader?.cancel()
+    }
+    catch {
+      // Ignore cancellation rejections after aborting the fetch signal.
+    }
   }
 
   public async stop() {

@@ -3160,6 +3160,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     })
   }
 
+  public async bufferedCue(timeSeconds: number, clusterOffset: number, length: number) {
+    if (this.selectedVideoStream) {
+      return AVPlayer.DemuxerThread.bufferedCue(this.taskId, this.selectedVideoStream.index, timeSeconds, clusterOffset, length)
+    }
+  }
+
   /** Preferred embedded audio stream for independent playback beside native video, or -1. */
   public getHybridAudioStreamId(): number {
     if (defined(ENABLE_MSE) && support.mse && support.audioWorklet && this.formatContext
@@ -3431,7 +3437,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   */
   public setPlaybackRate(rate: number) {
     if (!this.isLive_) {
-      this.playRate = restrain(rate, 0.5, 2)
+      this.playRate = restrain(rate, 0.5, 4)
       if (defined(ENABLE_MSE) && this.useMSE) {
         AVPlayer.MSEThread?.setPlayRate(this.taskId, this.playRate)
         if (this.video) {
@@ -3924,7 +3930,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @param smooth 平滑切换（hls 和 dash 使用，切换下一个加载的切片）
    * @returns 
    */
-  public async selectVideo(id: number, smooth?: boolean) {
+  public async selectVideo(id: number, smooth?: boolean, waitForPresentation = true) {
     if (defined(ENABLE_PROTOCOL_HLS) && this.isHls() || defined(ENABLE_PROTOCOL_DASH) && this.isDash()) {
       logger.info(`call IOThread selectVideo, index: ${id}, taskId: ${this.taskId}`)
 
@@ -3947,17 +3953,42 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         else if (this.selectedAudioStream) {
           streamIndex = this.selectedAudioStream.index
         }
-        await this.doSeek(currentTime, streamIndex, {
-          onBeforeSeek: async () => {
-            await AVPlayer.IOThread.selectVideo(this.taskId, id)
+        // beforeSeek already suspended renderers. Finish the seek on the old
+        // playlist when the replacement failed, then report the failure.
+        let failure: { reason: unknown } | undefined
+        try {
+          await this.doSeek(currentTime, streamIndex, {
+            onBeforeSeek: async () => {
+              try {
+                await AVPlayer.IOThread.selectVideo(this.taskId, id)
+              }
+              catch (reason) {
+                failure = { reason }
+              }
+            }
+          })
+        }
+        finally {
+          if (this.status === AVPlayerStatus.CHANGING) {
+            this.status = this.lastStatus
           }
-        })
-        this.status = this.lastStatus
+        }
+        if (failure) {
+          throw failure.reason
+        }
       }
       else {
-        const start = await AVPlayer.IOThread.selectVideo(this.taskId, id)
-        this.status = this.lastStatus
-        if (start >= 0) {
+        let start = -1
+        try {
+          start = await AVPlayer.IOThread.selectVideo(this.taskId, id)
+        }
+        finally {
+          if (this.status === AVPlayerStatus.CHANGING) {
+            this.status = this.lastStatus
+          }
+        }
+        // A paused or ended clock may never cross the next segment boundary.
+        if (waitForPresentation && start >= 0) {
           const task = this.changingStreamPending.find((task) => {
             return task.mediaType === AVMediaType.AVMEDIA_TYPE_VIDEO
               && task.start === start

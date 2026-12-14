@@ -111,6 +111,7 @@ import type { IH264FormatOptions } from '@libmedia/avformat/IH264Format'
 import type { IHevcFormatOptions } from '@libmedia/avformat/IHevcFormat'
 import type { IVvcFormatOptions } from '@libmedia/avformat/IVvcFormat'
 import type { IAviFormatOptions } from '@libmedia/avformat/IAviFormat'
+import type IMatroskaFormat from '@libmedia/avformat/IMatroskaFormat'
 import type { IMatroskaFormatOptions } from '@libmedia/avformat/IMatroskaFormat'
 
 import type { TaskOptions } from './Pipeline'
@@ -450,6 +451,9 @@ export default class DemuxPipeline extends Pipeline {
             return errorType.FORMAT_NOT_SUPPORT
           }
           break
+        case AVFormat.DTS:
+          iformat = new (((await import('@libmedia/avformat/IDtsFormat')).default))
+          break
         case AVFormat.FLAC:
           if (defined(ENABLE_DEMUXER_FLAC)) {
             iformat = new (((await import('@libmedia/avformat/IFlacFormat')).default))
@@ -591,9 +595,13 @@ export default class DemuxPipeline extends Pipeline {
 
       const streams: AVStreamInterface[] = []
       const streamGroups: AVStreamGroupInterface[] = []
+      const matroska = task.realFormat === AVFormat.MATROSKA && task.formatOptions?.collectCuePreviews
+        ? task.formatContext.iformat as IMatroskaFormat : undefined
+      const fileSize = matroska ? Number(await task.ioReader.fileSize()) : 0
       for (let i = 0; i < task.formatContext.streams.length; i++) {
         const stream = task.formatContext.streams[i]
         streams.push({
+          ...(matroska ? { matroskaPreview: matroska.videoCueIndex(stream, fileSize) } : {}),
           index: stream.index,
           id: stream.id,
           codecpar: addressof(stream.codecpar),
@@ -633,6 +641,22 @@ export default class DemuxPipeline extends Pipeline {
     }
     else {
       logger.fatal('task not found')
+    }
+  }
+
+  public async bufferedCue(taskId: string, streamIndex: number, timeSeconds: number, clusterOffset: number, length: number) {
+    const task = this.tasks.get(taskId)
+    if (task?.realFormat === AVFormat.MATROSKA) {
+      const packet = (task.formatContext.iformat as IMatroskaFormat).bufferedCuePacket(streamIndex, timeSeconds, clusterOffset)
+      if (packet && packet !== 'buffered') return { packet }
+      // The next keyframe may still be in the reader's read-ahead window, before demux.
+      const reader = task.ioReader
+      const start = Number(BigInt(clusterOffset) - reader.getPos()) + reader.getPointer()
+      const end = reader.getPointer() + reader.remainingLength()
+      if (start >= 0 && start < end && length > 0) {
+        return { cluster: reader.getBuffer().slice(start, Math.min(end, start + Math.min(length, 512 * 1024))) }
+      }
+      return packet
     }
   }
 

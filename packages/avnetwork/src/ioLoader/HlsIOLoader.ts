@@ -813,34 +813,50 @@ export default class HlsIOLoader extends IOLoader {
           this.info,
           this.options
         )
+        if (!list?.segments?.length) {
+          throw new Error('Empty HLS video playlist')
+        }
+        // Resolve every dependent playlist before committing any change. An
+        // audio or subtitle group can be reordered between video variants.
+        const previous = this.masterPlaylist.variants[this.mediaPlayListIndex]
+        const updates: Array<() => void> = []
+        for (const kind of ['audio', 'subtitles'] as const) {
+          const audio = kind === 'audio'
+          const loader = this.loaders.get(audio ? AVMediaType.AVMEDIA_TYPE_AUDIO : AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+          if (!loader) {
+            continue
+          }
+          const old = previous[kind][audio ? this.audioSelectedIndex : this.subtitleSelectedIndex]
+          const group = currentVariant[kind]
+          let next = group.findIndex(item => item.name === old?.name && item.language === old?.language)
+          if (next === -1 && old?.language) {
+            next = group.findIndex(item => item.language === old.language)
+          }
+          if (next === -1 || !group[next].uri) {
+            throw new Error('Missing selected HLS track in new rendition')
+          }
+          const url = this.buildUrl(group[next].uri)
+          if (url !== loader.getMediaListUrl()) {
+            const replacement = await fetchMediaPlayList(url, this.info, this.options)
+            if (!replacement?.segments?.length) {
+              throw new Error('Empty HLS track playlist')
+            }
+            updates.push(() => loader.setMediaPlayList(url, replacement))
+          }
+          updates.push(() => {
+            if (audio) {
+              this.audioSelectedIndex = next
+            }
+            else {
+              this.subtitleSelectedIndex = next
+            }
+          })
+        }
+        for (const update of updates) {
+          update()
+        }
         this.loaders.get(AVMediaType.AVMEDIA_TYPE_VIDEO).setMediaPlayList(mediaUrl, list)
         this.mediaPlayListIndex = index
-
-        if (currentVariant.audio.length === 1
-          && this.loaders.has(AVMediaType.AVMEDIA_TYPE_AUDIO)
-          && this.buildUrl(currentVariant.audio[0].uri) !== this.loaders.get(AVMediaType.AVMEDIA_TYPE_AUDIO).getMediaListUrl()
-        ) {
-          const mediaUrl = this.buildUrl(currentVariant.audio[0].uri)
-          const list = await fetchMediaPlayList(
-            mediaUrl,
-            this.info,
-            this.options
-          )
-          this.loaders.get(AVMediaType.AVMEDIA_TYPE_AUDIO).setMediaPlayList(mediaUrl, list)
-        }
-
-        if (currentVariant.subtitles.length === 1
-          && this.loaders.has(AVMediaType.AVMEDIA_TYPE_SUBTITLE)
-          && this.buildUrl(currentVariant.subtitles[0].uri) !== this.loaders.get(AVMediaType.AVMEDIA_TYPE_SUBTITLE).getMediaListUrl()
-        ) {
-          const mediaUrl = this.buildUrl(currentVariant.subtitles[0].uri)
-          const list = await fetchMediaPlayList(
-            mediaUrl,
-            this.info,
-            this.options
-          )
-          this.loaders.get(AVMediaType.AVMEDIA_TYPE_SUBTITLE).setMediaPlayList(mediaUrl, list)
-        }
         return this.loaders.get(AVMediaType.AVMEDIA_TYPE_VIDEO).getNextFragmentStart(this.start)
       }
     }

@@ -50,6 +50,7 @@
       "@libmedia/avformat/IMp3Format": ["./packages/avformat/src/formats/IMp3Format"],
       "@libmedia/avformat/IMatroskaFormat": ["./packages/avformat/src/formats/IMatroskaFormat"],
       "@libmedia/avformat/IAacFormat": ["./packages/avformat/src/formats/IAacFormat"],
+      "@libmedia/avformat/IDtsFormat": ["./packages/avformat/src/formats/IDtsFormat"],
       "@libmedia/avformat/IFlacFormat": ["./packages/avformat/src/formats/IFlacFormat"],
       "@libmedia/avformat/IWavFormat": ["./packages/avformat/src/formats/IWavFormat"],
       "@libmedia/avformat/IWebVttFormat": ["./packages/avformat/src/formats/IWebVttFormat"],

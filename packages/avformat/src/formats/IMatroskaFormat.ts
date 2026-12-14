@@ -56,6 +56,7 @@ import {
   avFree,
   createAVPacket,
   getAVPacketData,
+  getVideoCodec,
   addAVPacketData,
   addAVPacketSideData,
   AVPacketFlags,
@@ -105,6 +106,7 @@ import { parseDVDecoderConfigurationRecord } from './isom/dovi'
 
 export interface IMatroskaFormatOptions {
   deferFontAttachments?: boolean
+  collectCuePreviews?: boolean
 }
 
 export default class IMatroskaFormat extends IFormat {
@@ -113,6 +115,8 @@ export default class IMatroskaFormat extends IFormat {
 
   private context: MatroskaContext
   private seekSubtitles: IndexedSubtitle[] = []
+  private previewPackets?: Map<string, Uint8Array>
+  private videoKeyClusters = new Map<number, Map<int64, int64>>()
 
   private blockReader: BufferReader
 
@@ -120,7 +124,37 @@ export default class IMatroskaFormat extends IFormat {
     super()
   }
 
+  public videoCueIndex(stream: AVStream, fileSize: number) {
+    const track = stream.privData as TrackEntry
+    if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO || !track?.number
+      || track.encodings || track.codecDelay || (track.timeScale && track.timeScale !== 1)
+      || !Number.isSafeInteger(fileSize) || fileSize <= 0 || !this.context.cues?.entry?.length) return
+    const timestampScaleNs = this.context.info?.timestampScale || 1000000
+    const cues = []
+    for (const point of this.context.cues.entry) {
+      const position = point.pos?.find(p => p.track === track.number)
+      if (position?.pos == null) continue
+      const clusterOffset = Number(this.context.segmentStart + position.pos)
+      if (!Number.isSafeInteger(clusterOffset) || clusterOffset < 0 || clusterOffset >= fileSize) continue
+      cues.push({ trackNumber: track.number, clusterOffset, timeSeconds: Number(point.time || 0n) * timestampScaleNs / 1e9,
+        relativePosition: position.relative == null ? undefined : Number(position.relative) })
+    }
+    if (!cues.length || stream.codecpar.extradataSize > 512 * 1024) return
+    const description = stream.codecpar.extradata && !(stream.codecpar.flags & AVCodecParameterFlags.AV_CODECPAR_FLAG_H26X_ANNEXB)
+      ? mapUint8Array(stream.codecpar.extradata, reinterpret_cast<size>(stream.codecpar.extradataSize)).slice() : undefined
+    return { fileSize, trackNumber: track.number, timestampScaleNs,
+      cues: cues.sort((a, b) => a.timeSeconds - b.timeSeconds),
+      config: { codec: getVideoCodec(addressof(stream.codecpar)), description,
+        codedWidth: stream.codecpar.width, codedHeight: stream.codecpar.height } }
+  }
+
+  public bufferedCuePacket(streamIndex: number, timeSeconds: number, clusterOffset: number) {
+    const key = streamIndex + '/' + timeSeconds
+    return this.previewPackets?.get(key) ?? (this.context.clusterIndexesPosMap.has(BigInt(clusterOffset)) ? 'buffered' : undefined)
+  }
+
   public init(formatContext: AVIFormatContext): void {
+    this.videoKeyClusters.clear()
     if (formatContext.ioReader) {
       formatContext.ioReader.setEndian(true)
     }
@@ -930,6 +964,22 @@ export default class IMatroskaFormat extends IFormat {
 
       addAVPacketData(avpacket, data, size)
 
+      if (isKey && i === 0 && track.type === MATROSKATrackType.VIDEO
+        && !this.context.cues?.entry?.length && (formatContext.ioReader.flags & IOFlags.SEEKABLE)) {
+        let keys = this.videoKeyClusters.get(stream.index)
+        if (!keys) this.videoKeyClusters.set(stream.index, keys = new Map())
+        keys.set(blockTime * static_cast<int64>(this.context.info.timestampScale) / 1000n, cluster.pos)
+      }
+
+      if (this.options.collectCuePreviews && isKey && i === 0 && track.type === MATROSKATrackType.VIDEO
+        && this.context.cues?.entry?.length && size <= 512 * 1024) {
+        const key = stream.index + '/' + (Number(blockTime) * this.context.info.timestampScale / 1e9)
+        this.previewPackets ??= new Map()
+        this.previewPackets.delete(key)
+        if (this.previewPackets.size >= 16) this.previewPackets.delete(this.previewPackets.keys().next().value)
+        this.previewPackets.set(key, getAVPacketData(avpacket).slice())
+      }
+
       if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO) {
         avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
         avpacket.dts = pts
@@ -1081,6 +1131,8 @@ export default class IMatroskaFormat extends IFormat {
       || id === EBMLId.INFO
       || id === EBMLId.TRACKS
       || id === EBMLId.SEEK_HEAD
+      || id === EBMLId.VOID
+      || id === EBMLId.CRC32
     ) {
       await formatContext.ioReader.skip(static_cast<int32>(length))
       return this.readAVPacket_(formatContext, avpacket)
@@ -1255,6 +1307,17 @@ export default class IMatroskaFormat extends IFormat {
       }
     }
 
+    // A plain cluster boundary can start with a dependent frame. A subtitle
+    // refresh at that position would discard pictures until the next GOP.
+    const keys = this.videoKeyClusters.get(stream.index)
+    if (pos === NOPTS_VALUE_BIGINT && keys) {
+      let best = NOPTS_VALUE_BIGINT
+      for (const [time, offset] of keys) {
+        if (time > pts || time <= best) continue
+        best = time
+        pos = offset
+      }
+    }
     if (pos === NOPTS_VALUE_BIGINT && this.context.clusterIndexes.length) {
       for (let i = 0; i < this.context.clusterIndexes.length; i++) {
         const time = this.context.clusterIndexes[i].time * static_cast<int64>(this.context.info.timestampScale) / 1000n
