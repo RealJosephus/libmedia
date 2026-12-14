@@ -1,5 +1,5 @@
 import { SELF } from '@libmedia/common/constant'
-import { support } from '@libmedia/common'
+import { browser, os, support } from '@libmedia/common'
 import { browserHeapLimits, decoderThreadCount } from './heapBudget'
 
 export { decoderThreadCount }
@@ -38,11 +38,14 @@ export const HEAP_OFFSET = 1024
 export let HEAP_INITIAL: uint32 = Number(ENV.CHEAP_HEAP_INITIAL ?? defined(CHEAP_HEAP_INITIAL))
 
 export const HEAP_LIMITS = ENV.CHEAP_HEAP_MAXIMUM != null ? [Number(ENV.CHEAP_HEAP_MAXIMUM)]
-  : defined(ENV_NODE) ? [defined(WASM_64) ? 262144 : 65536] : browserHeapLimits(SELF.navigator, SELF)
+  : defined(ENV_NODE) ? [defined(WASM_64) ? 262144 : 65536]
+    : USE_THREADS && os.ios && !browser.checkVersion(os.version, '18', true) ? [8192]
+      : browserHeapLimits(SELF.navigator, SELF)
 
 export let HEAP_MAXIMUM: uint32 = HEAP_LIMITS[0]
 
 export function setHeapLimits(initial: uint32, maximum: uint32) {
   HEAP_INITIAL = initial
   HEAP_MAXIMUM = maximum
+  if (!defined(ENV_NODE)) ENV.CHEAP_HEAP_MAXIMUM = maximum
 }

@@ -59,7 +59,9 @@ import {
   avReduce,
   intread,
   AVCodecParameterFlags,
-  nalu as naluUtil
+  nalu as naluUtil,
+  destroyAVPacket,
+  createAVPacket
 } from '@libmedia/avutil'
 
 import {
@@ -90,6 +92,12 @@ import {
 import {
   IOError
 } from '@libmedia/common/io'
+
+import Mp32RawFilter from '../bsf/mp3/Mp32RawFilter'
+import ADTS2RawFilter from '../bsf/aac/ADTS2RawFilter'
+import LATM2RawFilter from '../bsf/aac/LATM2RawFilter'
+import Dts2RawFilter from '../bsf/dts/Dts2RawFilter'
+import Ac32RawFilter from '../bsf/ac3/Ac32RawFilter'
 
 const AVI_HEADER = [
   ['R', 'I', 'F', 'F', 'A', 'V', 'I', ' '],
@@ -136,6 +144,10 @@ export default class IAviFormat extends IFormat {
 
   private options: IAviFormatOptions
 
+  private loadIndexDeferred: (() => Promise<int32>)[]
+
+  private cacheAVPacket: pointer<AVPacket>
+
   constructor(options: IAviFormatOptions = {}) {
     super()
     this.options = object.extend(DefaultIAviFormatOptions, options)
@@ -165,6 +177,21 @@ export default class IAviFormat extends IFormat {
       indexLoaded: false
     }
     formatContext.privateData = this.context
+    this.cacheAVPacket = nullptr
+  }
+
+  public async destroy(formatContext: AVIFormatContext) {
+    if (this.cacheAVPacket) {
+      destroyAVPacket(this.cacheAVPacket)
+      this.cacheAVPacket = nullptr
+    }
+    array.each(formatContext.streams, (stream) => {
+      const streamContext = stream.privData as AVIStreamContext
+      if (streamContext.filter) {
+        streamContext.filter.destroy()
+        streamContext.filter = null
+      }
+    })
   }
 
   private getStreamIndex(s: string) {
@@ -191,6 +218,7 @@ export default class IAviFormat extends IFormat {
     this.context.riffEndPos = static_cast<int64>((await formatContext.ioReader.readUint32()) as uint32)
     this.context.riffEndPos += formatContext.ioReader.getPos()
     header = concatTypeArray(Uint8Array, [header, await formatContext.ioReader.readBuffer(4)])
+    this.loadIndexDeferred = []
 
     let signature: (string | number)[]
 
@@ -492,6 +520,28 @@ export default class IAviFormat extends IFormat {
                   logger.debug('overriding sample_size')
                   streamContext.dwSampleSize = 0
                 }
+                if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MP3) {
+                  streamContext.filter = new Mp32RawFilter()
+                }
+                else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DTS) {
+                  streamContext.filter = new Dts2RawFilter()
+                }
+                else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_AC3) {
+                  streamContext.filter = new Ac32RawFilter()
+                }
+                else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_AAC) {
+                  // adts
+                  if (stream.codecpar.codecTag === 0x1600) {
+                    streamContext.filter = new ADTS2RawFilter()
+                  }
+                  // latm aac
+                  else if (stream.codecpar.codecTag === 0x1602) {
+                    streamContext.filter = new LATM2RawFilter()
+                  }
+                }
+                if (streamContext.filter) {
+                  streamContext.filter.init(addressof(stream.codecpar), addressof(stream.timeBase))
+                }
                 break
               }
               case AVMediaType.AVMEDIA_TYPE_SUBTITLE: {
@@ -530,13 +580,16 @@ export default class IAviFormat extends IFormat {
           }
           case 'indx': {
             const pos = formatContext.ioReader.getPos()
-            if (formatContext.ioReader.flags & IOFlags.SEEKABLE && this.options.useOdml) {
+            const load = async () => {
+              const now = formatContext.ioReader.getPos()
+              await formatContext.ioReader.seek(pos)
               const currentDts: Record<int32, int64> = {}
               formatContext.streams.forEach((stream) => {
                 const streamContext = stream.privData as AVIStreamContext
                 currentDts[stream.index] = streamContext.currentDts
               })
               const ret = await this.readOdmlIndex(formatContext)
+              await formatContext.ioReader.seek(now)
               if (ret < 0) {
                 return ret
               }
@@ -544,6 +597,15 @@ export default class IAviFormat extends IFormat {
                 const streamContext = stream.privData as AVIStreamContext
                 streamContext.currentDts = currentDts[stream.index]
               })
+              return 0
+            }
+            if (this.options.useOdml) {
+              if (formatContext.ioReader.flags & IOFlags.SEEKABLE) {
+                this.loadIndexDeferred.push(load)
+              }
+              else {
+                await load()
+              }
             }
             await formatContext.ioReader.seek(pos + static_cast<int64>(size as uint32))
             break
@@ -631,8 +693,16 @@ export default class IAviFormat extends IFormat {
 
       await formatContext.ioReader.seek(this.context.moviList)
 
-      if (!this.context.indexLoaded) {
-        await this.loadIndex(formatContext)
+      if (!this.context.indexLoaded && !this.loadIndexDeferred.length) {
+        if (formatContext.ioReader.flags & IOFlags.SEEKABLE) {
+          this.loadIndexDeferred.push(async () => {
+            await this.loadIndex(formatContext)
+            return 0
+          })
+        }
+        else {
+          await this.loadIndex(formatContext)
+        }
       }
 
       if (this.context.dvDemux) {
@@ -969,7 +1039,7 @@ export default class IAviFormat extends IFormat {
     }
   }
 
-  public async readAVPacket_(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
+  public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
 
     if (this.context.currentIndex < 0) {
       if (this.context.nonInterleaved && formatContext.streams.length > 1) {
@@ -1085,23 +1155,44 @@ export default class IAviFormat extends IFormat {
       this.context.currentIndex = -1
       this.context.packetSize = 0
     }
+    if (streamContext.filter) {
+      let ret = 0
+      ret = streamContext.filter.sendAVPacket(avpacket)
 
-    return 0
-  }
-
-  public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
-    try {
-      return await this.readAVPacket_(formatContext, avpacket)
-    }
-    catch (error) {
-      if (formatContext.ioReader.error !== IOError.END
-          && formatContext.ioReader.error !== IOError.ABORT
-      ) {
-        logger.error(`read packet error, ${error}`)
+      if (ret < 0) {
+        logger.error('send avpacket to bsf failed')
         return errorType.DATA_INVALID
       }
-      return formatContext.ioReader.error
+
+      ret = streamContext.filter.receiveAVPacket(avpacket)
+
+      if (ret < 0) {
+        logger.error('receive avpacket from bsf failed')
+        return errorType.DATA_INVALID
+      }
+
+      avpacket.timeBase.den = stream.timeBase.den
+      avpacket.timeBase.num = stream.timeBase.num
+      avpacket.streamIndex = stream.index
+
+      while (true) {
+        const avpacket = this.cacheAVPacket || createAVPacket()
+        ret = streamContext.filter.receiveAVPacket(avpacket)
+        if (ret === 0) {
+          avpacket.timeBase.den = stream.timeBase.den
+          avpacket.timeBase.num = stream.timeBase.num
+          avpacket.streamIndex = stream.index
+          formatContext.interval.packetBuffer.push(avpacket)
+          this.cacheAVPacket = nullptr
+        }
+        else {
+          this.cacheAVPacket = avpacket
+          break
+        }
+      }
     }
+
+    return 0
   }
 
   private async syncChunk(formatContext: AVIFormatContext) {
@@ -1186,6 +1277,7 @@ export default class IAviFormat extends IFormat {
       catch (error) {
         if (formatContext.ioReader.error !== IOError.END
           && formatContext.ioReader.error !== IOError.ABORT
+          && formatContext.ioReader.error !== IOError.NETWORK_ERROR
         ) {
           logger.error(`read packet error, ${error}`)
           return errorType.DATA_INVALID
@@ -1213,10 +1305,23 @@ export default class IAviFormat extends IFormat {
     }
 
     if (!this.context.indexLoaded) {
-      static_cast<int64>(errorType.OPERATE_NOT_SUPPORT)
+      if (!this.loadIndexDeferred.length) {
+        return static_cast<int64>(errorType.OPERATE_NOT_SUPPORT)
+      }
+      this.context.indexLoaded = true
+      for (let fn of this.loadIndexDeferred) {
+        const ret = await fn()
+        if (ret) {
+          return static_cast<int64>(errorType.DATA_INVALID)
+        }
+      }
     }
 
     const streamContext = stream.privData as AVIStreamContext
+
+    if (!streamContext.samples?.length) {
+      return static_cast<int64>(errorType.OPERATE_NOT_SUPPORT)
+    }
 
     let pos = NOPTS_VALUE_BIGINT
 

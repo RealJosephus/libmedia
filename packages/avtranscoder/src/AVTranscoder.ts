@@ -2158,6 +2158,7 @@ export default class AVTranscoder extends Emitter implements ControllerObserver 
         format: task.oformat,
         metadata: {},
         chapters: [],
+        programs: [],
         streamGroups: []
       }
 

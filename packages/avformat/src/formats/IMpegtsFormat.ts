@@ -33,10 +33,10 @@ import handleSectionSlice from './mpegts/function/handleSectionSlice'
 import parsePES from './mpegts/function/parsePES'
 import parsePESSlice from './mpegts/function/parsePESSlice'
 import clearTSSliceQueue from './mpegts/function/clearTSSliceQueue'
-import type { PES } from './mpegts/struct'
+import type { PES, TSPacket } from './mpegts/struct'
 import { TSSliceQueue } from './mpegts/struct'
 import IFormat from './IFormat'
-import initStream from './mpegts/function/initStream'
+import initStream, { getStreamTypeByPid } from './mpegts/function/initStream'
 import seekInBytes from '../function/seekInBytes'
 
 import { memcpyFromUint8Array, mapSafeUint8Array, memcpy } from '@libmedia/cheap'
@@ -97,6 +97,8 @@ export default class IMpegtsFormat extends IFormat {
 
   private cacheAVPacket: pointer<AVPacket>
 
+  private cacheTSPacket: TSPacket[]
+
   constructor() {
     super()
     this.context = createMpegtsContext()
@@ -107,6 +109,7 @@ export default class IMpegtsFormat extends IFormat {
       formatContext.ioReader.setEndian(true)
     }
     this.cacheAVPacket = nullptr
+    this.cacheTSPacket = []
   }
 
   public async destroy(formatContext: AVIFormatContext) {
@@ -121,6 +124,7 @@ export default class IMpegtsFormat extends IFormat {
         streamContext.filter = null
       }
     })
+    this.cacheTSPacket = []
   }
 
   public async readHeader(formatContext: AVIFormatContext): Promise<number> {
@@ -143,27 +147,52 @@ export default class IMpegtsFormat extends IFormat {
         await this.syncTSPacket(formatContext, false)
       }
 
-      while ((!this.context.hasPAT || !this.context.hasPMT)) {
+      const hasAllPMT = () => {
+        let hasNotPmt = false
+        this.context.pat.program2PmtPid.forEach((pmtPid, program) => {
+          if (!this.context.program2Pmt.has(program)) {
+            hasNotPmt = true
+          }
+        })
+        return !hasNotPmt
+      }
+
+      while (!this.context.hasPAT || !hasAllPMT()) {
         const tsPacket = await impegts.parseTSPacket(formatContext.ioReader, this.context)
 
         if (!tsPacket.payload) {
           continue
         }
 
-        if (tsPacket.pid === 0
-          || tsPacket.pid === this.context.currentPmtPid
+        if (tsPacket.pid === mpegts.TSPid.PAT
+          || tsPacket.pid === mpegts.TSPid.SDT
+          || [...this.context.pat.program2PmtPid.values()].includes(tsPacket.pid)
           || this.context.pmt.pid2StreamType.get(tsPacket.pid) === mpegts.TSStreamType.kSCTE35
         ) {
-          handleSectionSlice(tsPacket, this.context)
+          handleSectionSlice(formatContext, tsPacket, this.context)
+        }
+        else {
+          this.cacheTSPacket.push(tsPacket)
         }
       }
 
       if (!this.context.hasPAT || !this.context.hasPMT) {
         return errorType.DATA_INVALID
       }
-      else {
-        this.firstTSPacketPos = formatContext.ioReader.getPos()
-      }
+      this.firstTSPacketPos = formatContext.ioReader.getPos()
+
+      this.context.pat.program2PmtPid.forEach((pid, programNumber) => {
+        const program = formatContext.getProgramById(programNumber)
+        if (program) {
+          program.pmtPid = pid
+          const pmt = this.context.program2Pmt.get(programNumber)
+          if (pmt) {
+            program.pmtVersion = pmt.versionNumber
+            program.programNum = pmt.programNumber
+            program.pcrPid = pmt.pcrPid
+          }
+        }
+      })
 
       return ret
     }
@@ -230,16 +259,19 @@ export default class IMpegtsFormat extends IFormat {
 
       if (ret < 0) {
         logger.error('send avpacket to bsf failed')
+        if (!this.context.ioEnd) {
+          return IOError.AGAIN
+        }
         return errorType.DATA_INVALID
       }
 
       ret = streamContext.filter.receiveAVPacket(avpacket)
 
       if (ret < 0) {
+        logger.error('receive avpacket from bsf failed')
         if (!this.context.ioEnd) {
           return IOError.AGAIN
         }
-        logger.error('receive avpacket from bsf failed')
         return errorType.DATA_INVALID
       }
 
@@ -364,11 +396,11 @@ export default class IMpegtsFormat extends IFormat {
 
     let ret = parsePES(pes)
 
-    if (ret) {
-      return ret
-    }
-
     clearTSSliceQueue(queue)
+
+    if (ret || !pes.payload) {
+      return IOError.AGAIN
+    }
 
     if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_H264
       || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_H265
@@ -437,7 +469,7 @@ export default class IMpegtsFormat extends IFormat {
     return this.handlePES(formatContext, avpacket, pes, stream)
   }
 
-  private async readAVPacket_(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
+  public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
     if (this.context.ioEnd) {
 
       const end = () => {
@@ -483,11 +515,15 @@ export default class IMpegtsFormat extends IFormat {
       })
 
       if (stream) {
-        return this.parsePESSlice(formatContext, avpacket, queue, stream)
+        let ret = this.parsePESSlice(formatContext, avpacket, queue, stream)
+        if (ret) {
+          return this.readAVPacket(formatContext, avpacket)
+        }
+        return ret
       }
       else {
         clearTSSliceQueue(queue)
-        return this.readAVPacket_(formatContext, avpacket)
+        return this.readAVPacket(formatContext, avpacket)
       }
     }
     else {
@@ -505,20 +541,21 @@ export default class IMpegtsFormat extends IFormat {
             catch (e) {}
             await this.syncTSPacket(formatContext, false)
           }
-          const tsPacket = await impegts.parseTSPacket(formatContext.ioReader, this.context)
+          const tsPacket = this.cacheTSPacket.shift() || await impegts.parseTSPacket(formatContext.ioReader, this.context)
           if (!tsPacket.payload) {
             continue
           }
 
-          if (tsPacket.pid === 0
+          if (tsPacket.pid === mpegts.TSPid.PAT
+            || tsPacket.pid === mpegts.TSPid.SDT
             || tsPacket.pid === this.context.currentPmtPid
             || this.context.pmt.pid2StreamType.get(tsPacket.pid) === mpegts.TSStreamType.kSCTE35
           ) {
-            handleSectionSlice(tsPacket, this.context)
+            handleSectionSlice(formatContext, tsPacket, this.context)
             continue
           }
 
-          const streamType = this.context.pmt.pid2StreamType.get(tsPacket.pid)
+          const streamType = getStreamTypeByPid(tsPacket.pid, this.context)
 
           if (!streamType) {
             continue
@@ -530,7 +567,7 @@ export default class IMpegtsFormat extends IFormat {
 
           if (!stream) {
             stream = formatContext.createStream()
-            initStream(tsPacket.pid, stream, this.context)
+            initStream(formatContext, tsPacket.pid, stream, this.context)
           }
 
           let pesPacketLength = (tsPacket.payload[4] << 8) | tsPacket.payload[5]
@@ -599,10 +636,11 @@ export default class IMpegtsFormat extends IFormat {
       catch (error) {
         if (formatContext.ioReader.error === IOError.END && !this.context.ioEnd) {
           this.context.ioEnd = true
-          return this.readAVPacket_(formatContext, avpacket)
+          return this.readAVPacket(formatContext, avpacket)
         }
         else if (formatContext.ioReader.error === IOError.END
           || formatContext.ioReader.error === IOError.ABORT
+          || formatContext.ioReader.error === IOError.NETWORK_ERROR
         ) {
           return formatContext.ioReader.error
         }
@@ -614,29 +652,22 @@ export default class IMpegtsFormat extends IFormat {
     }
   }
 
-  public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
-    try {
-      return this.readAVPacket_(formatContext, avpacket)
-    }
-    catch (error) {
-      if (formatContext.ioReader.error !== IOError.END
-        && formatContext.ioReader.error !== IOError.ABORT
-      ) {
-        logger.error(error.message)
-      }
-      return formatContext.ioReader.error
-    }
-  }
-
   private async syncTSPacket(formatContext: AVIFormatContext, syncPES: boolean = true) {
     let pos: int64 = NOPTS_VALUE_BIGINT
 
-    const analyzeCount = 10
+    const analyzeCount = 5
 
     while (true) {
       try {
         const byte = await formatContext.ioReader.readUint8()
-        if (byte === 0x47) {
+        const adaptationFieldControl = ((await formatContext.ioReader.peekUint24()) >> 4) & 0x03
+        const adaptationFieldLength = (await formatContext.ioReader.peekUint32()) & 0xff
+        if (byte === 0x47
+          && (adaptationFieldControl === 1
+            || adaptationFieldControl === 2 && adaptationFieldLength === 183
+            || adaptationFieldControl === 3 && adaptationFieldLength < 183
+          )
+        ) {
           if (this.context.tsPacketSize === mpegts.TS_DVHS_PACKET_SIZE) {
             pos = formatContext.ioReader.getPos() - 5n
           }
@@ -649,8 +680,14 @@ export default class IMpegtsFormat extends IFormat {
             await formatContext.ioReader.skip(this.context.tsPacketSize - 1)
 
             const byte = await formatContext.ioReader.readUint8()
-
-            if (byte === 0x47) {
+            const adaptationFieldControl = ((await formatContext.ioReader.peekUint24()) >> 4) & 0x03
+            const adaptationFieldLength = (await formatContext.ioReader.peekUint32()) & 0xff
+            if (byte === 0x47
+              && (adaptationFieldControl === 1
+                || adaptationFieldControl === 2 && adaptationFieldLength === 183
+                || adaptationFieldControl === 3 && adaptationFieldLength < 183
+              )
+            ) {
               count++
             }
             else {

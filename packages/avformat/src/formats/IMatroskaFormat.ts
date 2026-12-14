@@ -99,7 +99,6 @@ import {
 } from '@libmedia/common'
 
 import {
-  IOError,
   BufferReader
 } from '@libmedia/common/io'
 import { parseDVDecoderConfigurationRecord } from './isom/dovi'
@@ -193,7 +192,8 @@ export default class IMatroskaFormat extends IFormat {
         }
       },
       clusterIndexes: [],
-      clusterIndexesPosMap: new Map()
+      clusterIndexesPosMap: new Map(),
+      isCuesLoaded: false
     }
     formatContext.privateData = this.context = context
   }
@@ -654,12 +654,15 @@ export default class IMatroskaFormat extends IFormat {
     const segmentEndPos = formatContext.ioReader.getPos() + segmentSize
 
     const readTopLevelEbml: Set<EBMLId> = new Set()
+    // positions already read, a seek head entry is followed once whatever id it tells
+    const readTopLevelPos: Set<int64> = new Set()
 
     let hasTracks = false
     let hasCluster = false
 
     while (formatContext.ioReader.getPos() < segmentEndPos || !hasTracks || !hasCluster) {
       const currentElementPos = formatContext.ioReader.getPos()
+      readTopLevelPos.add(currentElementPos)
       const id = await readEbmlId(formatContext, this.context.header.maxIdLength)
 
       if (id === errorType.DATA_INVALID) {
@@ -681,6 +684,7 @@ export default class IMatroskaFormat extends IFormat {
       else if (id === EBMLId.CUES) {
         this.context.isLive = false
         this.context.cues = await parseEbmlSyntax(formatContext, length, EbmlSyntaxCues)
+        this.context.isCuesLoaded = true
       }
       else if (id === EBMLId.CHAPTERS) {
         this.context.isLive = false
@@ -711,8 +715,16 @@ export default class IMatroskaFormat extends IFormat {
         const entry = this.context.seekHead.entry
         let i = 0
         for (; i < entry.length; i++) {
-          if (!readTopLevelEbml.has(entry[i].id)) {
-            await formatContext.ioReader.seek(entry[i].pos + this.context.segmentStart)
+          const pos = entry[i].pos + this.context.segmentStart
+          if (!readTopLevelEbml.has(entry[i].id) && !readTopLevelPos.has(pos)) {
+            if (formatContext.ioReader.flags & IOFlags.NETWORK && entry[i].id === EBMLId.CUES) {
+              // 网络文件后面的 cues seek 时再加载
+              readTopLevelEbml.add(entry[i].id)
+              readTopLevelPos.add(pos)
+              this.context.isCuesLoaded = false
+              continue
+            }
+            await formatContext.ioReader.seek(pos)
             break
           }
         }
@@ -913,7 +925,7 @@ export default class IMatroskaFormat extends IFormat {
     }
 
     // 纳秒时间戳
-    const blockTime = cue ? cue.time : cluster.timeCode + static_cast<int64>((timestamp * trackTimestampScale) as float)
+    const blockTime = cue ? cue.time : cluster.timeCode + static_cast<int64>((timestamp * trackTimestampScale) as double)
     let pts = blockTime * static_cast<int64>(this.context.info.timestampScale)
     if (track.codecDelay) {
       pts -= track.codecDelay
@@ -922,10 +934,13 @@ export default class IMatroskaFormat extends IFormat {
     pts /= 1000n
     pts = avRescaleQ(pts, AV_TIME_BASE_Q, stream.timeBase)
 
-    const durationTicks = duration ? static_cast<int64>((static_cast<int32>(duration) * trackTimestampScale) as float) : cue?.duration ?? 0n
+    const durationTicks = duration ? static_cast<int64>((static_cast<double>(duration) * trackTimestampScale) as double) : cue?.duration ?? 0n
     duration = durationTicks * static_cast<int64>(this.context.info.timestampScale)
+      || (track.defaultDuration || 0n) * static_cast<int64>(frameCount)
     duration /= 1000n
     duration = avRescaleQ(duration, AV_TIME_BASE_Q, stream.timeBase)
+
+    let blockPts = pts
 
     for (let i = 0; i < frameCount; i++) {
       const avpacket = i !== 0 ? createAVPacket() : packet
@@ -956,6 +971,8 @@ export default class IMatroskaFormat extends IFormat {
       avpacket.pts = pts
       avpacket.size = size
       avpacket.duration = duration
+        ? blockPts + static_cast<int64>(Math.round(static_cast<double>(duration) / frameCount * (i + 1)) as double) - pts
+        : NOPTS_VALUE_BIGINT
       const data: pointer<uint8> = avMalloc(size)
       if (header) {
         memcpyFromUint8Array(data, offset, header)
@@ -1017,6 +1034,7 @@ export default class IMatroskaFormat extends IFormat {
       if (this.context.maxPts < pts) {
         this.context.maxPts = pts
       }
+      pts += avpacket.duration === NOPTS_VALUE_BIGINT ? 0n : avpacket.duration
     }
 
     cluster.block = {
@@ -1054,21 +1072,25 @@ export default class IMatroskaFormat extends IFormat {
     }
   }
 
-  private async readAVPacket_(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
+  public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
+    while (this.seekSubtitles.length) {
+      const cue = this.seekSubtitles.shift()
+      if (await this.readIndexedSubtitle(formatContext, avpacket, cue) === 0) return 0
+    }
 
     const now = formatContext.ioReader.getPos()
     const id = await readEbmlId(formatContext, this.context.header.maxIdLength)
 
     if (id === errorType.DATA_INVALID) {
       await this.syncTopLevelElement(formatContext)
-      return this.readAVPacket_(formatContext, avpacket)
+      return this.readAVPacket(formatContext, avpacket)
     }
 
     const length = await readVInt64(formatContext.ioReader, this.context.header.maxSizeLength)
 
     if (length === static_cast<int64>(errorType.DATA_INVALID)) {
       await this.syncTopLevelElement(formatContext)
-      return this.readAVPacket_(formatContext, avpacket)
+      return this.readAVPacket(formatContext, avpacket)
     }
 
     if (id === EBMLId.CLUSTER) {
@@ -1089,7 +1111,7 @@ export default class IMatroskaFormat extends IFormat {
       }
       let ret = await this.parseBlock(formatContext, avpacket)
       if (ret === errorType.EAGAIN) {
-        return this.readAVPacket_(formatContext, avpacket)
+        return this.readAVPacket(formatContext, avpacket)
       }
       else if (ret < 0) {
         return ret
@@ -1103,7 +1125,7 @@ export default class IMatroskaFormat extends IFormat {
       }
       let ret = await this.parseBlock(formatContext, avpacket)
       if (ret === errorType.EAGAIN) {
-        return this.readAVPacket_(formatContext, avpacket)
+        return this.readAVPacket(formatContext, avpacket)
       }
       else if (ret < 0) {
         return ret
@@ -1118,7 +1140,7 @@ export default class IMatroskaFormat extends IFormat {
       )
       let ret = await this.parseBlock(formatContext, avpacket)
       if (ret === errorType.EAGAIN) {
-        return this.readAVPacket_(formatContext, avpacket)
+        return this.readAVPacket(formatContext, avpacket)
       }
       else if (ret < 0) {
         return ret
@@ -1135,32 +1157,13 @@ export default class IMatroskaFormat extends IFormat {
       || id === EBMLId.CRC32
     ) {
       await formatContext.ioReader.skip(static_cast<int32>(length))
-      return this.readAVPacket_(formatContext, avpacket)
+      return this.readAVPacket(formatContext, avpacket)
     }
     else {
       await this.syncTopLevelElement(formatContext)
-      return this.readAVPacket_(formatContext, avpacket)
+      return this.readAVPacket(formatContext, avpacket)
     }
     return 0
-  }
-
-  public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
-    try {
-      while (this.seekSubtitles.length) {
-        const cue = this.seekSubtitles.shift()
-        if (await this.readIndexedSubtitle(formatContext, avpacket, cue) === 0) return 0
-      }
-      return await this.readAVPacket_(formatContext, avpacket)
-    }
-    catch (error) {
-      if (formatContext.ioReader.error !== IOError.END
-        && formatContext.ioReader.error !== IOError.ABORT
-      ) {
-        logger.error(`read packet error, ${error}`)
-        return errorType.DATA_INVALID
-      }
-      return formatContext.ioReader.error
-    }
   }
 
   private async readIndexedSubtitle(formatContext: AVIFormatContext, packet: pointer<AVPacket>, cue: IndexedSubtitle) {
@@ -1288,6 +1291,18 @@ export default class IMatroskaFormat extends IFormat {
 
     let pos: int64 = NOPTS_VALUE_BIGINT
 
+    if (!this.context.isCuesLoaded) {
+      const cues = this.context.seekHead?.entry?.find((item) => item.id === EBMLId.CUES)
+      if (cues) {
+        await formatContext.ioReader.seek(cues.pos + this.context.segmentStart)
+        // id
+        await readEbmlId(formatContext, this.context.header.maxIdLength)
+        const length = await readVInt64(formatContext.ioReader, this.context.header.maxSizeLength)
+        this.context.cues = await parseEbmlSyntax(formatContext, length, EbmlSyntaxCues)
+        this.context.isCuesLoaded = true
+      }
+    }
+
     if (this.context.cues?.entry.length) {
       const track = stream.privData as TrackEntry
       const timestampScale = static_cast<int64>(this.context.info.timestampScale)
@@ -1341,6 +1356,9 @@ export default class IMatroskaFormat extends IFormat {
       }
       await formatContext.ioReader.seek(pos)
       return now
+    }
+    else if (formatContext.ioReader.getPos() !== now) {
+      await formatContext.ioReader.seek(now)
     }
 
     return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)

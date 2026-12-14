@@ -174,9 +174,9 @@ export interface TrackEntry {
   codecId?: string
   codecPrivate?: EbmlBin
   codecName?: string
-  codecDelay?: int64
+  codecDelay?: uint64
   timeScale?: double
-  defaultDuration?: int64
+  defaultDuration?: uint64
   flagDefault?: uint64[]
   flagForced?: uint64
   seekPreroll?: int32
@@ -335,6 +335,8 @@ export interface MatroskaContext {
   currentCluster: Cluster
   clusterIndexes: ClusterIndex[]
   clusterIndexesPosMap: Map<int64, int32>
+
+  isCuesLoaded: boolean
 }
 
 export interface OMatroskaContext {

@@ -15,12 +15,12 @@ export function browserHeapLimits(features?: object, scope?: object): number[] {
 }
 
 export function reserveHeap<T>(initial: number, limits: readonly number[], allocate: (maximum: number) => T) {
-  let failure: RangeError = new RangeError('Initial WebAssembly heap exceeds its maximum')
+  let failure: Error = new RangeError('Initial WebAssembly heap exceeds its maximum')
   for (const maximum of limits) {
     if (maximum < initial) continue
     try { return { memory: allocate(maximum), maximum } }
     catch (error) {
-      if (!(error instanceof RangeError)) throw error
+      if (!(error instanceof RangeError) && !(error instanceof Error && /out of memory/i.test(error.message))) throw error
       failure = error
     }
   }

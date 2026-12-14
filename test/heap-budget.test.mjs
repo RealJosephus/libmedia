@@ -23,6 +23,10 @@ test('reservation falls back only for exhausted address space and preserves the 
   assert.deepEqual(attempts, [32768, 16384, 8192])
   assert.equal(result.maximum, 8192)
   assert.equal(result.memory.buffer.byteLength, 16 * 1024 * 1024)
+  assert.equal(reserveHeap(256, [16384, 8192], maximum => {
+    if (maximum > 8192) throw new Error('Out of memory')
+    return {}
+  }).maximum, 8192)
   const invalid = new TypeError('Invalid descriptor')
   assert.throws(() => reserveHeap(256, [1024, 512], () => { throw invalid }), error => error === invalid)
   const failed = new RangeError('Address space exhausted')

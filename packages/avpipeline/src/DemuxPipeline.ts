@@ -363,7 +363,7 @@ export default class DemuxPipeline extends Pipeline {
         }
       }
       catch (error) {
-        return errorType.DATA_INVALID
+        return task.ioReader.error < 0 ? task.ioReader.error : errorType.DATA_INVALID
       }
 
       let iformat: IFormat
@@ -635,6 +635,7 @@ export default class DemuxPipeline extends Pipeline {
         metadata: task.formatContext.metadata,
         format: task.realFormat,
         chapters: task.formatContext.chapters,
+        programs: task.formatContext.programs,
         streams,
         streamGroups
       }

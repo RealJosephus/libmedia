@@ -320,7 +320,7 @@ export default class VideoRenderPipeline extends Pipeline {
     else {
       return false
     }
-    if (task.ended) {
+    if (task.ended || !task.loop) {
       return
     }
     task.frontBuffered = false
@@ -332,6 +332,10 @@ export default class VideoRenderPipeline extends Pipeline {
       if (is.number(frame) && frame < 0) {
         task.ended = true
         task.frontFrame = null
+        if (task.seekSync) {
+          task.seekSync()
+          task.seekSync = null
+        }
         return
       }
       assert(!isPointer(frame) || frame.data[0], 'got empty video frame')
