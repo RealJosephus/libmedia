@@ -1079,6 +1079,8 @@ export default class VideoRenderPipeline extends Pipeline {
           }
           task.avframePool.release(task.backFrame)
         }
+        // A paused resize can redraw while the next pull is pending.
+        task.backFrame = null
       }
       logger.debug(`sync seek time end, taskId: ${task.taskId}`)
     }

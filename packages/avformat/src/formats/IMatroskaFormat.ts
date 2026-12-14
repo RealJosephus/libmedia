@@ -717,8 +717,8 @@ export default class IMatroskaFormat extends IFormat {
         for (; i < entry.length; i++) {
           const pos = entry[i].pos + this.context.segmentStart
           if (!readTopLevelEbml.has(entry[i].id) && !readTopLevelPos.has(pos)) {
-            if (formatContext.ioReader.flags & IOFlags.NETWORK && entry[i].id === EBMLId.CUES) {
-              // 网络文件后面的 cues seek 时再加载
+            // Preview clients need the cue index before the first seek.
+            if (!this.options.collectCuePreviews && (formatContext.ioReader.flags & IOFlags.NETWORK) && entry[i].id === EBMLId.CUES) {
               readTopLevelEbml.add(entry[i].id)
               readTopLevelPos.add(pos)
               this.context.isCuesLoaded = false
