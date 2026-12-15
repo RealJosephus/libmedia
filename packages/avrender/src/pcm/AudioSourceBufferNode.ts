@@ -93,12 +93,15 @@ export default class AudioSourceBufferNode {
         this.trackOutputClock = !!params?.trackOutputClock
         break
       }
-      case 'start': {
-
-        const { port, channels } = params
-
-        this.channels = channels
-        this.pullIPC = new IPCPort(port)
+      case 'start':
+      case 'restart': {
+        if (method === 'start') {
+          this.channels = params.channels
+          this.pullIPC = new IPCPort(params.port)
+        }
+        else if (!this.ended) {
+          return
+        }
 
         this.buffer = this.allocBuffer()
         this.float32 = new Float32Array(getHeapU8().buffer)
@@ -107,68 +110,29 @@ export default class AudioSourceBufferNode {
         this.ended = false
         this.pause = false
         this.firstRendered = false
-        this.buffered = true
+        this.buffered = false
         this.lastStutterTimestamp = getTimestamp()
 
         let ret = await this.pullInterval()
+        if (ret >= 0) {
+          this.buffering()
+          // The first block can finish before the next pull resolves. Keep
+          // process() from scheduling stale PCM or issuing a competing pull.
+          ret = await this.pullInterval()
+        }
         if (ret < 0) {
           this.ended = true
-          this.buffered = false
-          this.freeBuffer(this.buffer)
-          logger.info('audio source ended')
-          this.observer.onEnded()
-          return
-        }
-        else {
-          this.buffering()
-          ret = await this.pullInterval()
-          if (ret < 0) {
-            this.ended = true
-            this.buffered = false
+          if (!this.queue.length) {
+            this.freeBuffer(this.buffer)
+            this.buffer = null
+            logger.info('audio source ended')
+            this.observer.onEnded()
           }
-        }
-
-        this.process()
-
-        break
-      }
-
-      case 'restart': {
-
-        if (!this.ended) {
           return
         }
-
-        this.buffer = this.allocBuffer()
-        this.queue = []
-        this.startTime = 0
-        this.ended = false
-        this.pause = false
-        this.firstRendered = false
 
         this.buffered = true
-        this.lastStutterTimestamp = getTimestamp()
-
-        let ret = await this.pullInterval()
-        if (ret < 0) {
-          this.ended = true
-          this.buffered = false
-          this.freeBuffer(this.buffer)
-          logger.info('audio source ended')
-          this.observer.onEnded()
-          return
-        }
-        else {
-          this.buffering()
-          ret = await this.pullInterval()
-          if (ret < 0) {
-            this.ended = true
-            this.buffered = false
-          }
-        }
-
         this.process()
-
         break
       }
 
