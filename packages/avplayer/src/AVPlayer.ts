@@ -3238,7 +3238,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   /** Preferred embedded audio stream for independent playback beside native video, or -1. */
-  public getHybridAudioStreamId(): number {
+  public getHybridAudioStreamId(preferIndependent = false): number {
     if (defined(ENABLE_MSE) && support.mse && typeof AudioContext === 'function' && this.formatContext
       && this.formatContext.format !== AVFormat.AVI) {
       const streams = this.formatContext.streams
@@ -3252,7 +3252,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           return {
             id: stream.id,
             encrypted: !!stream.metadata[AVStreamMetadataKey.ENCRYPTION],
-            independent: codec === AVCodecID.AV_CODEC_ID_TRUEHD || codec === AVCodecID.AV_CODEC_ID_MLP
+            independent: preferIndependent || codec === AVCodecID.AV_CODEC_ID_TRUEHD || codec === AVCodecID.AV_CODEC_ID_MLP
               || codec === AVCodecID.AV_CODEC_ID_DTS || codec === AVCodecID.AV_CODEC_ID_FLAC
               || !getMediaSource().isTypeSupported(getAudioMimeType(stream.codecpar))
           }
