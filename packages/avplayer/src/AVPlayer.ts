@@ -3982,12 +3982,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     if (!this.outputClock || this.status !== AVPlayerStatus.PLAYED || context?.state !== 'running') {
       return null
     }
-    if (!context.getOutputTimestamp) {
-      return this.outputClock.at(context.currentTime - (context.outputLatency || 0), performance.now())
-    }
-    const { contextTime, performanceTime } = context.getOutputTimestamp()
-    if (contextTime == null || performanceTime == null) return null
-    return this.outputClock.at(contextTime, performanceTime)
+    return this.outputClock.read(context)
   }
 
   /**
