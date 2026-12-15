@@ -39,7 +39,7 @@ export let HEAP_INITIAL: uint32 = Number(ENV.CHEAP_HEAP_INITIAL ?? defined(CHEAP
 
 export const HEAP_LIMITS = ENV.CHEAP_HEAP_MAXIMUM != null ? [Number(ENV.CHEAP_HEAP_MAXIMUM)]
   : defined(ENV_NODE) ? [defined(WASM_64) ? 262144 : 65536]
-    : USE_THREADS && os.ios && !browser.checkVersion(os.version, '18', true) ? [8192]
+    : USE_THREADS && os.ios && !browser.checkVersion(os.version, '18', true) ? [8192, 4096]
       : browserHeapLimits(SELF.navigator, SELF)
 
 export let HEAP_MAXIMUM: uint32 = HEAP_LIMITS[0]

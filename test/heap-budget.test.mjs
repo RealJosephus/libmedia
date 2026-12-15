@@ -4,12 +4,12 @@ import { browserHeapLimits, decoderThreadCount, reserveHeap } from '../packages/
 
 test('heap budgets follow exposed memory and platform features independently of touch input', () => {
   const mac = { platform: 'MacIntel', maxTouchPoints: 10 }
-  assert.deepEqual(browserHeapLimits(mac), [32768, 16384, 8192])
-  assert.deepEqual(browserHeapLimits({ ...mac, standalone: false }, {}), [32768, 16384, 8192])
-  assert.deepEqual(browserHeapLimits({ ...mac, standalone: false }, { orientation: 0 }), [16384, 8192])
-  assert.deepEqual(browserHeapLimits(Object.create({ standalone: true }), Object.create({ orientation: 90 })), [16384, 8192])
-  assert.deepEqual(browserHeapLimits({ deviceMemory: 4 }), [16384, 8192])
-  assert.deepEqual(browserHeapLimits({ deviceMemory: 2 }), [8192])
+  assert.deepEqual(browserHeapLimits(mac), [32768, 16384, 8192, 4096])
+  assert.deepEqual(browserHeapLimits({ ...mac, standalone: false }, {}), [32768, 16384, 8192, 4096])
+  assert.deepEqual(browserHeapLimits({ ...mac, standalone: false }, { orientation: 0 }), [16384, 8192, 4096])
+  assert.deepEqual(browserHeapLimits(Object.create({ standalone: true }), Object.create({ orientation: 90 })), [16384, 8192, 4096])
+  assert.deepEqual(browserHeapLimits({ deviceMemory: 4 }), [16384, 8192, 4096])
+  assert.deepEqual(browserHeapLimits({ deviceMemory: 2 }), [8192, 4096])
   assert.deepEqual(browserHeapLimits({ deviceMemory: 0 }), browserHeapLimits())
 })
 
@@ -23,10 +23,10 @@ test('reservation falls back only for exhausted address space and preserves the 
   assert.deepEqual(attempts, [32768, 16384, 8192])
   assert.equal(result.maximum, 8192)
   assert.equal(result.memory.buffer.byteLength, 16 * 1024 * 1024)
-  assert.equal(reserveHeap(256, [16384, 8192], maximum => {
-    if (maximum > 8192) throw new Error('Out of memory')
+  assert.equal(reserveHeap(256, browserHeapLimits(), maximum => {
+    if (maximum > 4096) throw new Error('Out of memory')
     return {}
-  }).maximum, 8192)
+  }).maximum, 4096)
   const invalid = new TypeError('Invalid descriptor')
   assert.throws(() => reserveHeap(256, [1024, 512], () => { throw invalid }), error => error === invalid)
   const failed = new RangeError('Address space exhausted')

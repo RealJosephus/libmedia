@@ -7,11 +7,14 @@ export function hasMobileWebKitFeatures(features?: object, scope?: object) {
 
 export function browserHeapLimits(features?: object, scope?: object): number[] {
   const memory = features && 'deviceMemory' in features ? Number(features.deviceMemory) : 0
-  if (memory > 0 && memory <= 2) return [gibibytePages / 2]
+  // A second decoder or subtitle worker may leave less address space for
+  // this heap. Try a 256 MiB ceiling only if larger reservations fail.
+  const small = [gibibytePages / 2, gibibytePages / 4]
+  if (memory > 0 && memory <= 2) return small
   if ((memory > 0 && memory <= 4) || hasMobileWebKitFeatures(features, scope)) {
-    return [gibibytePages, gibibytePages / 2]
+    return [gibibytePages, ...small]
   }
-  return [2 * gibibytePages, gibibytePages, gibibytePages / 2]
+  return [2 * gibibytePages, gibibytePages, ...small]
 }
 
 export function reserveHeap<T>(initial: number, limits: readonly number[], allocate: (maximum: number) => T) {

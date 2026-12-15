@@ -122,12 +122,7 @@ export default class AudioSourceBufferNode {
         }
         if (ret < 0) {
           this.ended = true
-          if (!this.queue.length) {
-            this.freeBuffer(this.buffer)
-            this.buffer = null
-            logger.info('audio source ended')
-            this.observer.onEnded()
-          }
+          this.finishIfDrained()
           return
         }
 
@@ -146,6 +141,7 @@ export default class AudioSourceBufferNode {
 
       case 'clear': {
         this.queue.forEach((buffer) => {
+          buffer.onended = null
           buffer.disconnect()
         })
         this.queue.length = 0
@@ -160,9 +156,7 @@ export default class AudioSourceBufferNode {
 
       case 'unpause': {
         this.pause = false
-        if (!this.queue.length) {
-          this.process()
-        }
+        this.process()
         break
       }
     }
@@ -222,15 +216,28 @@ export default class AudioSourceBufferNode {
   private async pull() {
     this.buffered = false
     const ret = await this.pullInterval()
+    if (!this.buffer) {
+      return
+    }
     if (ret < 0) {
       this.ended = true
+      this.finishIfDrained()
     }
     else {
       this.buffered = true
-      if (!this.queue.length) {
-        this.process()
-      }
+      this.process()
     }
+  }
+
+  private finishIfDrained() {
+    if (this.ended && !this.queue.length && this.buffer) {
+      this.freeBuffer(this.buffer)
+      this.buffer = null
+      logger.info('audio source ended')
+      this.observer.onEnded()
+      return true
+    }
+    return false
   }
 
   private buffering() {
@@ -262,10 +269,7 @@ export default class AudioSourceBufferNode {
 
     bufferSource.onended = () => {
       this.queue.shift()
-      if (this.ended && !this.queue.length) {
-        this.freeBuffer(this.buffer)
-        logger.info('audio source ended')
-        this.observer.onEnded()
+      if (this.finishIfDrained()) {
         return
       }
       this.process()
@@ -304,6 +308,7 @@ export default class AudioSourceBufferNode {
 
   public disconnect() {
     for (let i = 0; i < this.queue.length; i++) {
+      this.queue[i].onended = null
       this.queue[i].disconnect()
     }
     this.dest = null
@@ -311,7 +316,11 @@ export default class AudioSourceBufferNode {
   }
 
   private process() {
-    if (this.buffer && !this.pause && this.buffered) {
+    // Refill after each completed pull, including after a late callback or
+    // resume. Waiting for the last source to end leaves a permanent gap on
+    // every main-thread stall. Keep two blocks ahead for independent video.
+    const depth = this.trackOutputClock ? 3 : 2
+    if (this.buffer && !this.pause && this.buffered && this.queue.length < depth) {
       this.buffering()
       this.pull()
     }
