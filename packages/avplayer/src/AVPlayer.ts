@@ -1679,6 +1679,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
     await AVPlayer.startDemuxPipeline(this.options.enableWorker)
 
+    // stop() must be able to interrupt a custom reader during openStream or probing.
+    this.source = source
+
     let flags = 0
     let ret = 0
 
@@ -2007,7 +2010,6 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
 
     this.formatContext = formatContext
-    this.source = source
 
     if (options.externalSubtitles) {
       for (let i = 0; i < options.externalSubtitles.length; i++) {
