@@ -4300,6 +4300,15 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
             }
           }
         }
+        else if (defined(ENABLE_MSE) && this.useMSE) {
+          // Even when the codec is identical, the old track is still queued in the
+          // SourceBuffer. Switch while the demuxer is stopped and refill at the same time.
+          await this.doSeek(this.currentTime, this.selectedVideoStream?.index ?? stream.index, {
+            onBeforeSeek: async () => {
+              await AVPlayer.DemuxerThread.changeConnectStream(this.taskId, stream.index, this.selectedAudioStream.index)
+            }
+          })
+        }
         else {
           await AVPlayer.DemuxerThread.changeConnectStream(this.taskId, stream.index, this.selectedAudioStream.index, false)
         }

@@ -1531,9 +1531,11 @@ export default class MSEPipeline extends Pipeline {
 
       const realTimestamp = bigint.max(audioRealTimestamp, videoRealTimestamp)
 
-      // Refill each active track from the new position. Their end timestamps can differ.
-      while ((task.audio && !task.audio.packetEnded) || (task.video && !task.video.packetEnded)) {
-        if (task.audio && !task.audio.packetEnded) {
+      // Tracks need different packet counts to cover the same interval. Keep the first
+      // packet beyond the target and continue filling the other track, even while paused.
+      while ((task.audio && !task.audio.packetEnded && !task.audio.backPacket)
+        || (task.video && !task.video.packetEnded && !task.video.backPacket)) {
+        if (task.audio && !task.audio.packetEnded && !task.audio.backPacket) {
           task.audio.backPacket = await this.pullAVPacket(task.audio, task)
           if (task.audio.backPacket < 0) {
             task.audio.packetEnded = true
@@ -1562,11 +1564,8 @@ export default class MSEPipeline extends Pipeline {
             task.avpacketPool.release(task.audio.backPacket)
             task.audio.backPacket = nullptr
           }
-          else {
-            break
-          }
         }
-        if (task.video && !task.video.packetEnded) {
+        if (task.video && !task.video.packetEnded && !task.video.backPacket) {
           task.video.backPacket = await this.pullAVPacket(task.video, task)
           if (task.video.backPacket < 0) {
             task.video.packetEnded = true
@@ -1588,9 +1587,6 @@ export default class MSEPipeline extends Pipeline {
             task.video.track.addBuffer(task.video.bufferQueue.flush())
             task.avpacketPool.release(task.video.backPacket)
             task.video.backPacket = nullptr
-          }
-          else {
-            break
           }
         }
       }
