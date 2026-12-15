@@ -1306,10 +1306,23 @@ export default class IMatroskaFormat extends IFormat {
     if (this.context.cues?.entry.length) {
       const track = stream.privData as TrackEntry
       const timestampScale = static_cast<int64>(this.context.info.timestampScale)
+      // Many Matroska files index only video. An audio-only player reading
+      // the same file must not decode from the last cluster it happened to
+      // visit (possibly minutes away) when seeking an unindexed audio track.
+      const videoTrack = track.type === MATROSKATrackType.AUDIO
+        ? this.context.tracks?.entry.find(t => t.type === MATROSKATrackType.VIDEO)
+        : undefined
+      let videoCluster: int64 = NOPTS_VALUE_BIGINT
       for (const cue of this.context.cues.entry) {
         const time = (cue.time || 0n) * timestampScale / 1000n
-        if (time > pts && pos !== NOPTS_VALUE_BIGINT) {
+        if (time > pts && (pos !== NOPTS_VALUE_BIGINT || videoCluster !== NOPTS_VALUE_BIGINT)) {
           break
+        }
+        if (videoTrack && time <= pts) {
+          const cluster = cue.pos?.find(p => p.track === videoTrack.number)?.pos
+          if (cluster !== undefined) {
+            videoCluster = cluster + this.context.segmentStart
+          }
         }
         const matchPos = cue.pos?.find((p) => p.track === track.number)
         if (matchPos?.pos === undefined) {
@@ -1319,6 +1332,9 @@ export default class IMatroskaFormat extends IFormat {
         if (time > pts) {
           break
         }
+      }
+      if (pos === NOPTS_VALUE_BIGINT) {
+        pos = videoCluster
       }
     }
 

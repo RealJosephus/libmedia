@@ -322,6 +322,13 @@ export default class MSEPipeline extends Pipeline {
     task.prefetchEnabled = true
     const source = task.mediaSource
     const start = this.getSourceOpenHandler(task, startTimestamp)
+    // The element can leave the document before the worker receives unregisterTask.
+    source.onsourceclose = () => {
+      if (source !== task.mediaSource) return
+      task.prefetchEnabled = false
+      task.audio?.loop?.stop()
+      task.video?.loop?.stop()
+    }
     task.releaseStreaming = observeStreaming(source, () => {
       for (const resource of [task.audio, task.video]) {
         if (!resource) continue
@@ -887,6 +894,10 @@ export default class MSEPipeline extends Pipeline {
 
   private createLoop(resource: MSEResource, task: SelfTask) {
     resource.loop = new LoopTask(() => {
+      if (task.stopping || task.mediaSource.readyState === 'closed') {
+        resource.loop.stop()
+        return
+      }
 
       const now = getTimestamp()
       let canPlayBufferTime = resource.track.getBufferedDuration(task.currentTime + (now - task.currentTimeNTP) / 1000)

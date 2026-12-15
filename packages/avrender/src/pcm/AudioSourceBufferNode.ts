@@ -77,6 +77,9 @@ export default class AudioSourceBufferNode {
   private firstRendered: boolean
 
   private lastStutterTimestamp: number
+  private trackOutputClock = false
+  private mediaTime = 0
+  private duration = 0
 
   constructor(context: AudioContext, observer: AudioWorkletNodeObserver, options: AudioSourceBufferNodeOptions = {}) {
     this.context = context
@@ -87,6 +90,7 @@ export default class AudioSourceBufferNode {
   public async request(method: string, params?: Data, transfer?: any[]) {
     switch (method) {
       case 'init': {
+        this.trackOutputClock = !!params?.trackOutputClock
         break
       }
       case 'start': {
@@ -181,6 +185,7 @@ export default class AudioSourceBufferNode {
           buffer.disconnect()
         })
         this.queue.length = 0
+        this.startTime = 0
         break
       }
 
@@ -222,21 +227,30 @@ export default class AudioSourceBufferNode {
   private async pullInterval() {
     let ret = 0
     if (this.options.isMainWorker) {
-      const buffer: ArrayBuffer | number = await this.pullIPC.request('pullBuffer', {
-        nbSamples: BUFFER_LENGTH * 128
+      const packet: ArrayBuffer | number | { buffer: ArrayBuffer, mediaTime: number, duration: number } = await this.pullIPC.request('pullBuffer', {
+        nbSamples: BUFFER_LENGTH * 128,
+        withTimestamp: this.trackOutputClock
       })
-      if (is.arrayBuffer(buffer)) {
-        ret = 0
-        memcpyFromUint8Array(this.buffer.data[0], buffer.byteLength, new Uint8Array(buffer))
+      if (is.number(packet)) {
+        ret = packet
       }
-      else {
-        ret = buffer
+      else if (this.buffer) {
+        const buffer = packet instanceof ArrayBuffer ? packet : packet.buffer
+        memcpyFromUint8Array(this.buffer.data[0], buffer.byteLength, new Uint8Array(buffer))
+        if (!(packet instanceof ArrayBuffer)) {
+          this.mediaTime = packet.mediaTime
+          this.duration = packet.duration
+        }
       }
     }
     else {
       ret = await this.pullIPC.request<number>('pull', {
         buffer: this.buffer
       })
+      if (this.trackOutputClock && this.buffer && ret >= 0) {
+        this.mediaTime = Number(this.buffer.timestamp) / 1000000
+        this.duration = this.buffer.duration
+      }
     }
     return ret
   }
@@ -305,10 +319,13 @@ export default class AudioSourceBufferNode {
       }
     }
 
-    if (this.startTime === 0) {
-      this.startTime = this.context.currentTime
-    }
+    // A resumed or starved queue cannot schedule in the past. Report the actual
+    // Web Audio start time so an independent MSE video can follow this PCM block.
+    this.startTime = Math.max(this.startTime, this.context.currentTime)
     bufferSource.start(this.startTime)
+    if (this.trackOutputClock && this.duration > 0) {
+      this.observer.onOutputClock?.({ contextTime: this.startTime, mediaTime: this.mediaTime, duration: this.duration })
+    }
 
     if (this.dest) {
       bufferSource.connect(this.dest)

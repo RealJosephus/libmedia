@@ -157,6 +157,12 @@ export default class Track {
             }
             this.updating = false
           }
+          else if (error instanceof DOMException && error.name === 'InvalidStateError' && !this.bufferedRanges()) {
+            // A worker can lose its attachment between checking readyState and appending.
+            this.updating = false
+            operator.callback?.()
+            for (const queued of this.operatorQueue.splice(0)) queued.callback?.()
+          }
           else {
             throw error
           }
@@ -348,29 +354,35 @@ export default class Track {
     return this.operatorQueue.length
   }
 
-  public getBufferedTime() {
-    if (this.sourceBuffer && this.sourceBuffer.buffered.length) {
-      return this.sourceBuffer.buffered.end(this.sourceBuffer.buffered.length - 1) - this.sourceBuffer.buffered.start(0)
+  private bufferedRanges() {
+    try {
+      return this.sourceBuffer?.buffered
     }
-    return 0
+    catch (error) {
+      // Reading buffered on a detached SourceBuffer throws before sourceclose arrives.
+      if (error instanceof DOMException && error.name === 'InvalidStateError') return null
+      throw error
+    }
+  }
+
+  public getBufferedTime() {
+    const ranges = this.bufferedRanges()
+    return ranges?.length ? ranges.end(ranges.length - 1) - ranges.start(0) : 0
   }
 
   public getBufferedStart() {
-    if (this.sourceBuffer && this.sourceBuffer.buffered.length) {
-      return this.sourceBuffer.buffered.start(0)
-    }
-    return 0
+    const ranges = this.bufferedRanges()
+    return ranges?.length ? ranges.start(0) : 0
   }
 
   public getBufferedEnd() {
-    if (this.sourceBuffer && this.sourceBuffer.buffered.length) {
-      return this.sourceBuffer.buffered.end(this.sourceBuffer.buffered.length - 1)
-    }
-    return 0
+    const ranges = this.bufferedRanges()
+    return ranges?.length ? ranges.end(ranges.length - 1) : 0
   }
 
   public getBufferedDuration(currentTime: number) {
-    return this.sourceBuffer ? contiguousBufferedTime(this.sourceBuffer.buffered, currentTime) : 0
+    const ranges = this.bufferedRanges()
+    return ranges ? contiguousBufferedTime(ranges, currentTime) : 0
   }
 
   public getSourceBuffer() {

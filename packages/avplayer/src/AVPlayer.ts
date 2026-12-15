@@ -2569,7 +2569,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         logger.fatal('stretch pitcher not found')
       }
 
-      const trackOutputClock = !!(this.options.enableAudioOutputClock && support.audioWorklet && this.options.enableAudioWorklet)
+      const trackOutputClock = !!this.options.enableAudioOutputClock
       const outputClock = trackOutputClock ? new RenderedAudioClock() : null
       this.outputClock = outputClock
       // 注册一个音频渲染任务
@@ -3239,7 +3239,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
   /** Preferred embedded audio stream for independent playback beside native video, or -1. */
   public getHybridAudioStreamId(): number {
-    if (defined(ENABLE_MSE) && support.mse && support.audioWorklet && this.formatContext
+    if (defined(ENABLE_MSE) && support.mse && typeof AudioContext === 'function' && this.formatContext
       && this.formatContext.format !== AVFormat.AVI) {
       const streams = this.formatContext.streams
       const video = this.findBestStream(streams, AVMediaType.AVMEDIA_TYPE_VIDEO, true)
@@ -3977,8 +3977,11 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   /** Source time in seconds and the corresponding performance.now() time in milliseconds at the output device. */
   public getAudioOutputTimestamp(): { mediaTime: number, performanceTime: number } | null {
     const context = AVPlayer.audioContext
-    if (!this.outputClock || this.status !== AVPlayerStatus.PLAYED || context?.state !== 'running' || !context.getOutputTimestamp) {
+    if (!this.outputClock || this.status !== AVPlayerStatus.PLAYED || context?.state !== 'running') {
       return null
+    }
+    if (!context.getOutputTimestamp) {
+      return this.outputClock.at(context.currentTime - (context.outputLatency || 0), performance.now())
     }
     const { contextTime, performanceTime } = context.getOutputTimestamp()
     if (contextTime == null || performanceTime == null) return null
