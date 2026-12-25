@@ -25,6 +25,7 @@
 
 import AssRender from './AssRender'
 import AssDialogueBuffer from './AssDialogueBuffer'
+import BitmapSubtitleBuffer from './BitmapSubtitleBuffer'
 import SubtitlePacketReader from './SubtitlePacketReader'
 import { type AssEvent, AssEventType, ass } from '@libmedia/avformat/internal'
 import { parseEffect } from 'ass-compiler/src/parser/effect'
@@ -243,6 +244,9 @@ export default class SubtitleRender {
 
   private enable: boolean
   private assDialogues = new AssDialogueBuffer()
+  private bitmaps = new BitmapSubtitleBuffer()
+  private bitmap = false
+  private bitmapActive = false
   private delegatedAss = false
   private packetGeneration = 0
   private enabled = true
@@ -269,6 +273,12 @@ export default class SubtitleRender {
     })
 
     this.loop = new LoopTask(() => {
+
+      if (this.bitmap) {
+        if (this.ended) this.loop.stop()
+        else if (this.bitmaps.canPull()) this.pull()
+        return
+      }
 
       const currentTime = this.options.getCurrentTime() - this.delay
       const hasActiveDialogues = this.render.clear(currentTime)
@@ -317,6 +327,15 @@ export default class SubtitleRender {
   private createDecoder() {
     if (this.decoder) {
       this.decoder.close()
+      this.decoder = null
+    }
+    const codecpar = this.options.codecpar
+    const pgs = codecpar.codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
+    this.bitmap = pgs || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+    if (this.bitmap) {
+      this.bitmaps.open(pgs ? 'pgs' : 'vobsub',
+        codecpar.extradataSize ? mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize)) : undefined)
+      return
     }
     this.decoder = new SubtitleDecoder({
       onReceiveSubtitle: (subtitle) => {
@@ -392,7 +411,8 @@ export default class SubtitleRender {
     const current = this.loop && currentPort === this.currentPort && generation === this.packetGeneration
     if (avpacket < 0) {
       if (current) {
-        if (avpacket === IOError.END) this.decoder?.flush()
+        if (this.bitmap) this.bitmaps.finish(avpacket !== IOError.END)
+        else if (avpacket === IOError.END) this.decoder?.flush()
         else logger.debug(`SubtitleRender pull avpacket error, ret: ${avpacket}`)
         this.ended = true
       }
@@ -400,7 +420,15 @@ export default class SubtitleRender {
     else if (current) {
       avpacket.pts = avRescaleQ2(avpacket.pts, addressof(avpacket.timeBase), AV_MILLI_TIME_BASE_Q)
       avpacket.duration = avRescaleQ2(avpacket.duration, addressof(avpacket.timeBase), AV_MILLI_TIME_BASE_Q)
-      const ret = this.decoder.decode(avpacket)
+      let ret = 0
+      if (this.bitmap) {
+        if (avpacket.data && avpacket.size > 0) {
+          this.bitmaps.append(avpacket.pts, avpacket.duration, mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)))
+        }
+      }
+      else {
+        ret = this.decoder.decode(avpacket)
+      }
       if (this.avpacketPool) {
         this.avpacketPool.release(avpacket)
       }
@@ -435,6 +463,7 @@ export default class SubtitleRender {
 
   public start() {
     if (!this.enabled) return
+    this.bitmapActive = this.bitmap
     this.ended = false
     if (!this.loop.isStarted()) {
       this.loop.start()
@@ -447,6 +476,7 @@ export default class SubtitleRender {
   }
 
   public stop() {
+    this.bitmapActive = false
     this.loop.stop()
     this.render.clearAll()
   }
@@ -463,6 +493,8 @@ export default class SubtitleRender {
 
   public reset() {
     this.packetGeneration++
+    this.bitmapActive = false
+    this.bitmaps.reset()
     this.queue.length = 0
     this.render.clearAll()
     this.assDialogues.reset()
@@ -470,6 +502,14 @@ export default class SubtitleRender {
 
   public readAssDialogues(generation: number, count: number) {
     return this.assDialogues.read(generation, count)
+  }
+
+  public readBitmapSubtitles(generation: number) {
+    if (!this.bitmap || !this.loop) return null
+    // Pausing stops the drawing loop, but a newly selected or sought cue
+    // still has to reach the host even when the picture is stationary.
+    if (this.bitmapActive && this.bitmaps.canPull()) this.pull()
+    return this.bitmaps.read(generation)
   }
 
   public delegateAss(enabled: boolean) {
@@ -505,7 +545,7 @@ export default class SubtitleRender {
     this.queue.length = 0
     this.render.destroy()
     this.render = null
-    this.decoder.close()
+    this.decoder?.close()
     this.decoder = null
   }
 

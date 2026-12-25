@@ -9,6 +9,19 @@ const cues = [
 ]
 const tracks = new Set([2, 3])
 
+test('a bitmap display without a duration lasts until the next display including an explicit clear', () => {
+  const index = [
+    { time: 0n, pos: [{ track: 2, pos: 100n, relative: 1n }, { track: 3, pos: 100n, relative: 9n }] },
+    { time: 40n, pos: [{ track: 2, pos: 200n, relative: 2n }, { track: 2, pos: 200n, relative: 100n }] },
+    { time: 80n, pos: [{ track: 2, pos: 400n, relative: 13n }] }
+  ]
+  const read = (time, cluster) => subtitlesAtSeek(index, tracks, time, cluster, new Set([2])).blocks
+  assert.deepEqual(read(75n, 300n).map(p => [p.time, p.relative]), [[40n, 2n], [40n, 100n]])
+  assert.deepEqual(read(80n, 400n), [])
+  assert.deepEqual(read(85n, 500n).map(p => p.relative), [13n])
+  assert.deepEqual(read(25n, 200n).map(p => p.track), [2])
+})
+
 test('reads overlapping subtitle blocks ahead of the media keyframe and excludes expired or same-cluster blocks', () => {
   const seek = subtitlesAtSeek(cues, tracks, 2000n, 300n)
   assert.equal(seek.cluster, 300n)

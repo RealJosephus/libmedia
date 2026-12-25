@@ -256,6 +256,8 @@ export interface DRMSystemOptions {
 }
 
 export interface AVPlayerOptions {
+  /** Opt into decoding PGS and VobSub with a host renderer via readBitmapSubtitles. */
+  delegateBitmapSubtitles?: boolean
   /**
    * dom 挂载元素
    * 
@@ -799,6 +801,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @hidden
    */
   private isCodecIdSupported(codecId: AVCodecID, codecType: AVMediaType, isMSE: boolean = false) {
+    if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE || codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE) {
+      return !!this.options.delegateBitmapSubtitles
+    }
     if ((codecId >= AVCodecID.AV_CODEC_ID_FIRST_AUDIO && codecId <= AVCodecID.AV_CODEC_ID_PCM_SGA)
       || (codecId >= AVCodecID.AV_CODEC_ID_ADPCM_IMA_QT && codecId <= AVCodecID.AV_CODEC_ID_ADPCM_XMD)
     ) {
@@ -3228,6 +3233,10 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
          */
         mediaType: dumpUtils.dumpKey(mediaType2AVMediaType, stream.codecpar.codecType),
         styledSubtitle: stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ASS || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_SSA,
+        bitmapSubtitle: stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
+          || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE,
+        subtitleSupported: stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE
+          && this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType),
         codecparProxy: accessof(stream.codecpar)
       }
     })
@@ -3302,6 +3311,11 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   /** Read new packets for the selected ASS/SSA track. A new generation includes its script header. */
   public readAssDialogues(generation: number, count: number) {
     return this.subtitleRender?.readAssDialogues(generation, count) ?? null
+  }
+
+  /** Drain transferable bitmap packets. A seek or track change starts a new generation. */
+  public readBitmapSubtitles(generation: number) {
+    return this.subtitleRender?.readBitmapSubtitles(generation) ?? null
   }
 
   /** A host rendering these packets owns their pixels until the track changes or the host detaches. */
@@ -4357,7 +4371,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       }
       else {
         const stream = this.formatContext.streams.find((stream) => stream.id === id)
-        if (this.selectedSubtitleStream && stream && stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE && stream !== this.selectedSubtitleStream) {
+        if (this.selectedSubtitleStream && stream && stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE
+          && stream !== this.selectedSubtitleStream && this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType)) {
           if (this.status === AVPlayerStatus.CHANGING) {
             logger.warn(`player is changing now, taskId: ${this.taskId}`)
             return

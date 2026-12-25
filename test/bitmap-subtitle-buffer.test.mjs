@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import BitmapSubtitleBuffer from '../packages/avplayer/src/subtitle/BitmapSubtitleBuffer.ts'
+
+test('drains only new packets and copies the codec palette and packet off the decoder heap', () => {
+  const buffer = new BitmapSubtitleBuffer()
+  const heap = new Uint8Array(new SharedArrayBuffer(4))
+  heap.set([9, 8, 7, 6])
+  buffer.open('vobsub', heap.subarray(0, 2))
+  buffer.append(-100n, 2500n, heap.subarray(2))
+  heap.fill(0)
+  const first = buffer.read(-1)
+  assert.deepEqual(first.header, Uint8Array.of(9, 8))
+  assert.deepEqual(first.packets, [{ time: -100, duration: 2500, data: Uint8Array.of(7, 6) }])
+  structuredClone(first, { transfer: [first.header.buffer, first.packets[0].data.buffer] })
+  assert.equal(buffer.read(first.generation), null)
+  buffer.append(3000n, 500n, Uint8Array.of(1))
+  buffer.reset()
+  const next = buffer.read(first.generation)
+  assert.deepEqual(next.header, Uint8Array.of(9, 8))
+  assert.deepEqual(next.packets, [])
+  assert.notEqual(next.generation, first.generation)
+  buffer.open('pgs')
+  buffer.append(1000n, -1n, Uint8Array.of(8))
+  buffer.finish()
+  const end = buffer.read(next.generation)
+  assert.equal(end.ended, true)
+  assert.equal(end.format, 'pgs')
+  assert.equal(end.header.length, 0)
+  assert.equal(end.packets[0].duration, 0)
+  assert.equal(buffer.read(end.generation), null)
+})
+
+test('prevents unbounded prefetch and reports malformed packet sizes across a seek', () => {
+  const buffer = new BitmapSubtitleBuffer()
+  buffer.open('pgs')
+  for (const size of [1, 1024 * 1024]) {
+    const data = new Uint8Array(size)
+    for (let i = 0; i < 128 && buffer.canPull(); i++) buffer.append(0n, 0n, data)
+    assert.equal(buffer.canPull(), false)
+    assert.equal(buffer.read(-1).packets.length, size === 1 ? 128 : 8)
+    assert.equal(buffer.canPull(), true)
+  }
+  buffer.append(0n, 0n, new Uint8Array(4 * 1024 * 1024 + 1))
+  assert.ok(buffer.read(-1).invalid)
+  buffer.reset()
+  assert.ok(buffer.canPull())
+  buffer.open('vobsub', new Uint8Array(1024 * 1024 + 1))
+  buffer.reset()
+  assert.ok(buffer.read(-1).invalid)
+  assert.equal(buffer.canPull(), false)
+})

@@ -1366,7 +1366,9 @@ export default class IMatroskaFormat extends IFormat {
       const tracks = this.context.tracks?.entry.filter(t => t.type === MATROSKATrackType.SUBTITLE)
       if (tracks?.length && this.context.cues?.entry.length) {
         const target = pts * 1000n / static_cast<int64>(this.context.info.timestampScale)
-        const seek = subtitlesAtSeek(this.context.cues.entry, new Set(tracks.map(t => t.number)), target, pos - this.context.segmentStart)
+        const bitmaps = tracks.filter(t => t.codecId === 'S_HDMV/PGS' || t.codecId === 'S_VOBSUB')
+        const seek = subtitlesAtSeek(this.context.cues.entry, new Set(tracks.map(t => t.number)), target,
+          pos - this.context.segmentStart, new Set(bitmaps.map(t => t.number)))
         this.seekSubtitles = seek.blocks
         pos = seek.cluster + this.context.segmentStart
       }
