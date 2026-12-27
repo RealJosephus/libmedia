@@ -3302,68 +3302,71 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       this.lastStatus = this.status
       this.status = AVPlayerStatus.SEEKING
 
-      this.fire(eventType.SEEKING)
-
-      let streamIndex = -1
-
-      if (this.selectedVideoStream && !this.isAttachmentPicture(this.selectedVideoStream)) {
-        streamIndex = this.selectedVideoStream.index
-      }
-      else if (this.selectedAudioStream) {
-        streamIndex = this.selectedAudioStream.index
-      }
-      if (this.lastStatus === AVPlayerStatus.ENDED) {
-        logger.debug(`replay to ${timestamp} because of player ended, taskId: ${this.taskId}`)
-        const ret = await this.replayTo(timestamp)
-        if (ret < 0) {
-          logger.error(`seek failed, error code ${ret}`)
-          if (this.status === AVPlayerStatus.SEEKING) {
-            this.status = this.lastStatus
+      try {
+        this.fire(eventType.SEEKING)
+        let streamIndex = -1
+        if (this.selectedVideoStream && !this.isAttachmentPicture(this.selectedVideoStream)) {
+          streamIndex = this.selectedVideoStream.index
+        }
+        else if (this.selectedAudioStream) {
+          streamIndex = this.selectedAudioStream.index
+        }
+        if (this.lastStatus === AVPlayerStatus.ENDED) {
+          logger.debug(`replay to ${timestamp} because of player ended, taskId: ${this.taskId}`)
+          const ret = await this.replayTo(timestamp)
+          if (ret < 0) {
+            logger.error(`seek failed, error code ${ret}`)
+            return ret
           }
+          this.status = AVPlayerStatus.PLAYED
+          this.fire(eventType.SEEKED)
+          this.fire(eventType.PLAYED)
+          logger.debug(`finally seek to time ${ret}, taskId: ${this.taskId}`)
           return ret
         }
-        this.status = AVPlayerStatus.PLAYED
-        this.fire(eventType.SEEKED)
-        this.fire(eventType.PLAYED)
-        logger.debug(`finally seek to time ${ret}, taskId: ${this.taskId}`)
-        return ret
-      }
-      else {
-        let ret = await this.doSeek(timestamp, streamIndex)
-        if (ret < 0) {
-          logger.error(`seek failed, error code ${ret}, taskId: ${this.taskId}`)
-          if (this.status === AVPlayerStatus.SEEKING) {
-            this.status = this.lastStatus
+        else {
+          let ret = await this.doSeek(timestamp, streamIndex)
+          if (ret < 0) {
+            logger.error(`seek failed, error code ${ret}, taskId: ${this.taskId}`)
+            return ret
           }
+          // the audio ended before the video and the seek went back before its end:
+          // its render and AudioWorklet stopped pulling at the end, restart them as replayTo does
+          if (this.audioEnded
+            && this.audioDecoder2AudioRenderChannel
+            && !await AVPlayer.AudioRenderThread.isEnd(this.taskId)
+          ) {
+            await AVPlayer.AudioRenderThread.restart(this.taskId)
+            this.controller.setTimeUpdateListenType(AVMediaType.AVMEDIA_TYPE_AUDIO)
+            this.audioEnded = false
+            if (this.audioSourceNode) {
+              await this.audioSourceNode.request('restart')
+              if (this.lastStatus === AVPlayerStatus.PAUSED) {
+                await this.audioSourceNode.request('pause')
+                await AVPlayer.AudioRenderThread.pause(this.taskId)
+              }
+              else if (AVPlayer.audioContext.state === 'suspended'
+                // @ts-ignore
+                || AVPlayer.audioContext.state === 'interrupted'
+              ) {
+                await AVPlayer.AudioRenderThread.fakePlay(this.taskId)
+              }
+            }
+          }
+          this.status = this.lastStatus
+          this.fire(eventType.SEEKED)
+          logger.debug(`finally seek to time ${ret}, taskId: ${this.taskId}`)
           return ret
         }
-        // the audio ended before the video and the seek went back before its end:
-        // its render and AudioWorklet stopped pulling at the end, restart them as replayTo does
-        if (this.audioEnded
-          && this.audioDecoder2AudioRenderChannel
-          && !await AVPlayer.AudioRenderThread.isEnd(this.taskId)
-        ) {
-          await AVPlayer.AudioRenderThread.restart(this.taskId)
-          this.controller.setTimeUpdateListenType(AVMediaType.AVMEDIA_TYPE_AUDIO)
-          this.audioEnded = false
-          if (this.audioSourceNode) {
-            await this.audioSourceNode.request('restart')
-            if (this.lastStatus === AVPlayerStatus.PAUSED) {
-              await this.audioSourceNode.request('pause')
-              await AVPlayer.AudioRenderThread.pause(this.taskId)
-            }
-            else if (AVPlayer.audioContext.state === 'suspended'
-              // @ts-ignore
-              || AVPlayer.audioContext.state === 'interrupted'
-            ) {
-              await AVPlayer.AudioRenderThread.fakePlay(this.taskId)
-            }
-          }
+      }
+      catch {
+        logger.error(`seek failed, taskId: ${this.taskId}`)
+        return static_cast<int64>(errorType.UNKNOWN)
+      }
+      finally {
+        if (this.status === AVPlayerStatus.SEEKING) {
+          this.status = this.lastStatus
         }
-        this.status = this.lastStatus
-        this.fire(eventType.SEEKED)
-        logger.debug(`finally seek to time ${ret}, taskId: ${this.taskId}`)
-        return ret
       }
     }
     else {
@@ -3695,24 +3698,21 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     logger.info(`avplayer stopped, task: ${this.taskId}`)
   }
 
-  /*
-  * 设置播放速率（只支持点播）
-  * 
-  * @param rate 
-  */
+  /** Set the on-demand playback rate. The recommended range is 0.5x to 2x. */
   public setPlaybackRate(rate: number) {
     if (!this.isLive_) {
-      this.playRate = restrain(rate, 0.5, 4)
+      if (!Number.isFinite(rate)) return
+      const requested = restrain(rate, 0.3, 15)
       if (defined(ENABLE_MSE) && this.useMSE) {
+        // A browser may reject a rate outside its supported range. Set the
+        // element first so the pipeline cannot advance on a different clock.
+        const element = this.video || this.audio
+        if (element) element.playbackRate = requested
+        this.playRate = element ? element.playbackRate : requested
         AVPlayer.MSEThread?.setPlayRate(this.taskId, this.playRate)
-        if (this.video) {
-          this.video.playbackRate = this.playRate
-        }
-        else if (this.audio) {
-          this.audio.playbackRate = this.playRate
-        }
       }
       else {
+        this.playRate = requested
         AVPlayer.AudioRenderThread?.setPlayTempo(this.taskId, this.playRate)
         this.VideoRenderThread?.setPlayRate(this.taskId, this.playRate)
         this.VideoDecoderThread?.setPlayRate(this.taskId, this.playRate)

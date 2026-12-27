@@ -51,6 +51,8 @@ async function prepare() {
     '-map', '0:v', '-map', '1:s', '-map', '2:s', '-map', '3:s', '-c:v', 'libx264', '-g', '12', '-profile:v', 'baseline',
     '-c:s', 'copy', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra',
     '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
+  ffmpeg(['-i', 'movie.mkv', '-itsoffset', '12', '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=5',
+    '-map', '0:v', '-map', '1:a', '-map', '0:s:0', '-map', '0:s:1', '-c', 'copy', '-c:a', 'aac', 'late.mkv'])
   execFileSync('mkvmerge', ['-o', 'compressed.mkv', '--compression', '1:zlib', '--compression', '2:zlib',
     '--cluster-length', '1000ms', 'movie.mkv'], { cwd: root })
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-bsf:v', 'h264_mp4toannexb', '-vtag', 'H264', 'video.avi'])
@@ -337,6 +339,36 @@ test('AVI DXSB and DXSA use packet clocks through independent seeks and reopenin
     await page.evaluate(() => player.destroy())
   })
 
+test('a late audio stream does not stall the video and two subtitle clocks on repeated seeks', { timeout: 50000 }, async t => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.goto(origin)
+  await page.evaluate(async () => {
+    const player = window.player = new AVPlayer({
+      container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+      checkUseMSE: () => false, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+    })
+    await player.load(location.origin + '/late.mkv', { isLive: false })
+    const [first, second] = player.getSubtitleStreams()
+    await player.play({ video: true, audio: true, subtitle: true, subtitleStreamId: first.id, secondarySubtitleStreamId: second.id })
+    player.delegateText(true)
+    player.delegateText(true, 1)
+  })
+  await page.waitForFunction(() => Number(player.currentTime) > 100)
+  for (const target of [4200, 1300]) {
+    const result = await page.evaluate(async target => {
+      const start = performance.now()
+      const status = await player.seek(BigInt(target))
+      return { status: Number(status), elapsed: performance.now() - start, time: Number(player.currentTime) }
+    }, target)
+    t.diagnostic(JSON.stringify(result))
+    assert.ok(result.status >= 0 && result.elapsed < 6000 && result.time < 11000)
+    await page.waitForFunction(id => ['en', 'fr'].every((lang, slot) =>
+      player.readTextSubtitles(slot).some(cue => cue.text.includes(lang + ' ' + id))), Math.floor(target / 3000), { timeout: 2000 })
+  }
+  await page.evaluate(() => player.destroy())
+})
+
 for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3u8', true], ['movie.mpd', true],
   ['restart.m3u8', true], ['periods.mpd', true]]) {
   test(file + (mse ? ' MediaSource' : ' software') + ' shares one clock between independently selected subtitles',
@@ -384,6 +416,19 @@ for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3
       }
       const seek = ms => page.evaluate(async ms => { if (await player.seek(BigInt(ms)) < 0n) throw Error('seek failed') }, ms)
       await expectPair('en 0', 'fr 0')
+      if (file === 'movie.mkv') {
+        const recovery = await page.evaluate(async () => {
+          const before = player.getStatus()
+          const fail = () => { throw Error('interrupted during seek') }
+          player.on('seeking', fail)
+          let failed
+          try { failed = (await player.seek(3500n)) < 0n }
+          finally { player.off('seeking', fail) }
+          const rates = [0.1, 16, 1].map(value => { player.setPlaybackRate(value); return player.getPlaybackRate() })
+          return { failed, restored: player.getStatus() === before, rates }
+        })
+        assert.deepEqual(recovery, { failed: true, restored: true, rates: [0.3, 15, 1] })
+      }
       if (file === 'restart.m3u8') {
         await seek(3500)
         await page.waitForFunction(() => player.readTextSubtitles(0, 6500).some(cue => cue.text === 'en 2'))
