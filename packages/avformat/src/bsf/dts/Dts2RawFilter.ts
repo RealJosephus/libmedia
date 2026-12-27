@@ -51,8 +51,6 @@ import {
 } from '@libmedia/avutil'
 
 import {
-  AV_TIME_BASE,
-  AV_TIME_BASE_Q,
   dts
 } from '@libmedia/avutil/internal'
 
@@ -79,10 +77,11 @@ export default class Dts2RawFilter extends AVBSFilter {
   public sendAVPacket(avpacket: pointer<AVPacket>): number {
     let i = 0
 
-    let lastDts = this.lastDts || (avpacket.dts !== NOPTS_VALUE_BIGINT ? avpacket.dts : avpacket.pts)
     let buffer: Uint8Array<ArrayBufferLike> = mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)).slice()
     let firstGot = false
-    let hasCache = !!this.cache
+    const hasCache = !!this.cache
+    const packetDts = avpacket.dts !== NOPTS_VALUE_BIGINT ? avpacket.dts : avpacket.pts
+    let lastDts = hasCache ? this.lastDts : packetDts
 
     if (hasCache) {
       buffer = concatTypeArray(Uint8Array, [this.cache, buffer])
@@ -91,7 +90,8 @@ export default class Dts2RawFilter extends AVBSFilter {
 
     while (i < buffer.length) {
 
-      if (i > buffer.length - 6) {
+      // parseHeader reads 75 bits
+      if (i > buffer.length - 10) {
         this.cache = buffer.subarray(i)
         this.lastDts = lastDts
         return 0
@@ -102,7 +102,7 @@ export default class Dts2RawFilter extends AVBSFilter {
       if (is.number(info)) {
         let j = i + 1
         for (; j < buffer.length - 3; j++) {
-          const syncWord = (buffer[j] << 24) | (buffer[j + 1] << 16) | (buffer[j + 2] << 8) | buffer[j + 3]
+          const syncWord = ((buffer[j] << 24) | (buffer[j + 1] << 16) | (buffer[j + 2] << 8) | buffer[j + 3]) >>> 0
           if (syncWord === 0x7ffe8001 || syncWord === 0xfe7f0180) {
             i = j
             break
@@ -112,6 +112,14 @@ export default class Dts2RawFilter extends AVBSFilter {
           continue
         }
 
+        // A new sync word can straddle the last three bytes of a damaged chunk.
+        for (; j < buffer.length; j++) {
+          if (buffer[j] === 0x7f || buffer[j] === 0xfe) {
+            this.cache = buffer.subarray(j)
+            this.lastDts = lastDts
+            return 0
+          }
+        }
         logger.error('parse dts header failed')
         return errorType.DATA_INVALID
       }
@@ -134,8 +142,8 @@ export default class Dts2RawFilter extends AVBSFilter {
       }
 
       const duration = avRescaleQ(
-        static_cast<int64>(((info.sampleBlock * dts.DTS_PCMBLOCK_SAMPLES) / info.sampleRate * AV_TIME_BASE) as double),
-        AV_TIME_BASE_Q,
+        BigInt(info.sampleBlock * dts.DTS_PCMBLOCK_SAMPLES),
+        { num: 1, den: info.sampleRate },
         this.inTimeBase
       )
 
@@ -144,11 +152,11 @@ export default class Dts2RawFilter extends AVBSFilter {
       this.caches.push(item)
 
       i += frameLength
-      lastDts += duration
+      if (lastDts !== NOPTS_VALUE_BIGINT) lastDts += duration
 
       if (!firstGot && hasCache) {
         firstGot = true
-        lastDts = avpacket.dts || avpacket.pts
+        if (packetDts !== NOPTS_VALUE_BIGINT) lastDts = packetDts
       }
     }
     this.lastDts = 0n

@@ -23,8 +23,6 @@
  *
  */
 
-import { align } from '@libmedia/common/math'
-
 import {
   BitReader,
   type Uint8ArrayInterface
@@ -58,11 +56,22 @@ export interface DTSHeaderInfo {
 }
 
 export function parseHeader(buf: Uint8ArrayInterface) {
-  const bitReader = new BitReader(buf.length)
-  bitReader.appendBuffer(buf)
+  if (buf.length < 10) return -1
+
+  // The core header occupies 75 bits. Normalize only its five words and
+  // leave the packet payload in the encoder's original byte order.
+  const syncWord = ((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]) >>> 0
+  if (syncWord !== 0x7ffe8001 && syncWord !== 0xfe7f0180) return -1
+  const bitReader = new BitReader(6)
+  if (syncWord === 0xfe7f0180) {
+    bitReader.appendBuffer(new Uint8Array([buf[5], buf[4], buf[7], buf[6], buf[9], buf[8]]))
+  }
+  else {
+    bitReader.appendBuffer(buf.subarray(4, 10))
+  }
 
   const info: DTSHeaderInfo = {
-    syncWord: 0,
+    syncWord,
     frameType: 0,
     deficitSamples: 0,
     crcFlag: 0,
@@ -77,17 +86,11 @@ export function parseHeader(buf: Uint8ArrayInterface) {
     bitrate: 0
   }
 
-  info.syncWord = bitReader.readU(32)
-
-  if (info.syncWord !== 0x7ffe8001 && info.syncWord !== 0xfe7f0180) {
-    return -1
-  }
-
   info.frameType = bitReader.readU1()
   info.deficitSamples = bitReader.readU(5) + 1
   info.crcFlag = bitReader.readU1()
   info.sampleBlock = bitReader.readU(7) + 1
-  info.frameSize = align(bitReader.readU(14) + 1, 4)
+  info.frameSize = bitReader.readU(14) + 1
   info.channelIndex = bitReader.readU(6)
   info.sampleRateIndex = bitReader.readU(4)
   info.bitrateIndex = bitReader.readU(5)
@@ -96,5 +99,6 @@ export function parseHeader(buf: Uint8ArrayInterface) {
   info.sampleRate = DTSSampleRateTab[info.sampleRateIndex]
   info.bitrate = DTSBitrateTab[info.bitrateIndex]
 
+  if (!info.sampleRate || !info.channels || info.frameSize < 96) return -1
   return info
 }

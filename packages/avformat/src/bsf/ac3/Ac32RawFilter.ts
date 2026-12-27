@@ -51,8 +51,6 @@ import {
 } from '@libmedia/avutil'
 
 import {
-  AV_TIME_BASE,
-  AV_TIME_BASE_Q,
   ac3
 } from '@libmedia/avutil/internal'
 
@@ -79,10 +77,11 @@ export default class Ac32RawFilter extends AVBSFilter {
   public sendAVPacket(avpacket: pointer<AVPacket>): number {
     let i = 0
 
-    let lastDts = this.lastDts || (avpacket.dts !== NOPTS_VALUE_BIGINT ? avpacket.dts : avpacket.pts)
     let buffer: Uint8Array<ArrayBufferLike> = mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)).slice()
     let firstGot = false
-    let hasCache = !!this.cache
+    const hasCache = !!this.cache
+    const packetDts = avpacket.dts !== NOPTS_VALUE_BIGINT ? avpacket.dts : avpacket.pts
+    let lastDts = hasCache ? this.lastDts : packetDts
 
     if (hasCache) {
       buffer = concatTypeArray(Uint8Array, [this.cache, buffer])
@@ -97,7 +96,7 @@ export default class Ac32RawFilter extends AVBSFilter {
         return 0
       }
 
-      const info = ac3.parseHeader(buffer.subarray(i))
+      const info = ac3.parseHeader(buffer.subarray(i, i + 10))
 
       if (is.number(info)) {
         let j = i + 1
@@ -112,6 +111,11 @@ export default class Ac32RawFilter extends AVBSFilter {
           continue
         }
 
+        if (buffer[buffer.length - 1] === 0x0b) {
+          this.cache = buffer.subarray(buffer.length - 1)
+          this.lastDts = lastDts
+          return 0
+        }
         logger.error('parse ac3 header failed')
         return errorType.DATA_INVALID
       }
@@ -134,8 +138,8 @@ export default class Ac32RawFilter extends AVBSFilter {
       }
 
       const duration = avRescaleQ(
-        static_cast<int64>(1536 / info.sampleRate * AV_TIME_BASE),
-        AV_TIME_BASE_Q,
+        BigInt(info.numBlocks * 256),
+        { num: 1, den: info.sampleRate },
         this.inTimeBase
       )
 
@@ -144,11 +148,11 @@ export default class Ac32RawFilter extends AVBSFilter {
       this.caches.push(item)
 
       i += frameLength
-      lastDts += duration
+      if (lastDts !== NOPTS_VALUE_BIGINT) lastDts += duration
 
       if (!firstGot && hasCache) {
         firstGot = true
-        lastDts = avpacket.dts || avpacket.pts
+        if (packetDts !== NOPTS_VALUE_BIGINT) lastDts = packetDts
       }
     }
     this.lastDts = 0n
