@@ -107,9 +107,19 @@ function avi(tag, payloads, odml) {
 }
 
 function encode(codec, format, bitrate, options = []) {
-  return execFileSync('ffmpeg', ['-loglevel', 'error', '-nostdin', '-f', 'lavfi',
-    '-i', 'anullsrc=r=48000:cl=stereo', '-frames:a', '1', '-c:a', codec, '-b:a', bitrate,
+  // Encoder flush and priming can add packets even with -frames:a 1.
+  // Supply enough sync words for the MPEG audio probe, then split exactly
+  // one verified packet across chunks and append a second copy below.
+  const output = execFileSync('ffmpeg', ['-loglevel', 'error', '-nostdin', '-f', 'lavfi',
+    '-i', 'anullsrc=r=48000:cl=stereo', '-frames:a', '3', '-c:a', codec, '-b:a', bitrate,
     ...options, '-f', format, 'pipe:1'])
+  const demuxer = { mp2: 'mp3', adts: 'aac' }[format] ?? format
+  const { packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-f', demuxer,
+    '-show_entries', 'packet=pos,size', '-of', 'json', 'pipe:0'], { input: output }))
+  const size = Number(packets[0].size)
+  assert.equal(Number(packets[0].pos), 0)
+  assert.ok(Number.isSafeInteger(size) && size > 0 && size === Number(packets[1].pos))
+  return output.subarray(0, size)
 }
 
 const cases = [
