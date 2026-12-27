@@ -693,6 +693,20 @@ export default class DemuxPipeline extends Pipeline {
     }
   }
 
+  // A bitmap seek may reconstruct several earlier compositions before
+  // reaching the visible one. Report only work already queued or indexed.
+  // Waiting for the next sparse subtitle would stall a paused video.
+  private packetReply(task: SelfTask, request: RpcMessage, index: number, packet: pointer<AVPacketRef> | AVPacketSerialize) {
+    if (request.params?.bitmapBacklog && (task.subtitleReplay.get(index)?.length
+      || task.cacheAVPackets.get(index)?.length
+      || task.formatContext.interval.packetBuffer.some(p => p.streamIndex === index)
+      || task.realFormat === AVFormat.MATROSKA
+        && (task.formatContext.iformat as IMatroskaFormat).hasIndexedSubtitle(task.formatContext, index))) {
+      return { bufferedSubtitle: packet }
+    }
+    return packet
+  }
+
   private replyAVPacket(task: SelfTask, ipcPort: IPCPort, request: RpcMessage, avpacket: pointer<AVPacketRef>) {
     if (isWorker() && !cheapConfig.USE_THREADS && isPointer(avpacket)) {
       const data = serializeAVPacket(avpacket)
@@ -702,11 +716,12 @@ export default class DemuxPipeline extends Pipeline {
           transfer.push(side.data.buffer)
         })
       }
-      ipcPort.reply(request, data, null, transfer)
+      ipcPort.reply(request, this.packetReply(task, request, data.streamIndex, data), null, transfer)
       task.avpacketPool.release(avpacket)
       return
     }
-    ipcPort.reply(request, avpacket)
+    ipcPort.reply(request, request.params?.bitmapBacklog
+      ? this.packetReply(task, request, avpacket.streamIndex, avpacket) : avpacket)
   }
 
   private packetBytes(packet: pointer<AVPacketRef>) {
@@ -832,7 +847,7 @@ export default class DemuxPipeline extends Pipeline {
           case 'pull': {
             const replay = task.subtitleReplay.get(ipcPort.streamIndex)
             if (replay?.length) {
-              ipcPort.reply(request, replay.shift())
+              ipcPort.reply(request, this.packetReply(task, request, ipcPort.streamIndex, replay.shift()))
               break
             }
             const cacheAVPackets = task.cacheAVPackets.get(ipcPort.streamIndex)

@@ -1120,12 +1120,24 @@ export default class IMatroskaFormat extends IFormat {
     }
   }
 
+  public hasIndexedSubtitle(formatContext: AVIFormatContext, index: number) {
+    const track = formatContext.streams[index].privData as TrackEntry
+    return this.seekSubtitles.some(cue => cue.track === track.number)
+  }
+
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
     while (this.seekSubtitles.length) {
-      const cue = this.seekSubtitles.shift()
-      const cluster = this.preparedSubtitles.get(cue) || await this.readIndexedSubtitle(formatContext, cue)
-      this.preparedSubtitles.delete(cue)
-      if (cluster && await this.parseSubtitleBlock(formatContext, avpacket, cluster, cue)) return 0
+      // Include the in-flight block in the remaining pre-roll until the
+      // demuxer can deliver it, even when indexed IO crosses a worker.
+      const cue = this.seekSubtitles[0]
+      try {
+        const cluster = this.preparedSubtitles.get(cue) || await this.readIndexedSubtitle(formatContext, cue)
+        if (cluster && await this.parseSubtitleBlock(formatContext, avpacket, cluster, cue)) return 0
+      }
+      finally {
+        this.preparedSubtitles.delete(cue)
+        this.seekSubtitles.shift()
+      }
     }
 
     const now = formatContext.ioReader.getPos()

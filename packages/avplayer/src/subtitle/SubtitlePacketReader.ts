@@ -1,14 +1,20 @@
 interface PacketPort {
-  request<T>(method: string): Promise<T>
+  request<T>(method: string, params?: { bitmapBacklog: boolean }): Promise<T>
 }
 
 /** A seek must retire an outstanding pull on its own ordered port before the demuxer moves. */
 export default class SubtitlePacketReader {
   private pending = new Map<PacketPort, Promise<void>>()
 
-  read<T>(port: PacketPort, consume: (packet: T) => void) {
+  read<T>(port: PacketPort, consume: (packet: T, buffered: boolean) => void, bitmapBacklog = false) {
     if (this.pending.has(port)) return
-    const pending = port.request<T>('pull').then(consume).finally(() => this.pending.delete(port))
+    const pending = port.request<T | { bufferedSubtitle: T }>('pull', bitmapBacklog ? { bitmapBacklog } : undefined)
+      .then(reply => {
+        if (bitmapBacklog && reply && typeof reply === 'object' && 'bufferedSubtitle' in reply) {
+          consume(reply.bufferedSubtitle, true)
+        }
+        else consume(reply as T, false)
+      }).finally(() => this.pending.delete(port))
     this.pending.set(port, pending)
     return pending
   }

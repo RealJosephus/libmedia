@@ -31,6 +31,36 @@ test('drains only new packets and copies the codec palette and packet off the de
   assert.equal(buffer.read(end.generation), null)
 })
 
+test('only publishes a seek after buffered compositions drain, even across bounded batches', () => {
+  const buffer = new BitmapSubtitleBuffer()
+  buffer.open('pgs')
+  const { generation } = buffer.read(-1)
+  const data = Uint8Array.of(0x16)
+  for (let i = 0; i < 128; i++) {
+    buffer.append(BigInt(i), 0n, data, true)
+    if (i < 127) assert.equal(buffer.read(generation), null)
+  }
+  const history = buffer.read(generation)
+  assert.equal(history.packets.length, 128)
+  assert.equal(history.preroll, true)
+  buffer.append(128n, 0n, data, true)
+  assert.ok(buffer.draining())
+  buffer.append(129n, 0n, data)
+  const current = buffer.read(generation)
+  assert.equal(current.preroll, false)
+  assert.deepEqual(current.packets.map(packet => packet.time), [128, 129])
+  // A sparse track needs no later cue or EOF to release a visible display.
+  buffer.append(5000n, 0n, data, true)
+  assert.equal(buffer.read(generation).preroll, false)
+  buffer.reset()
+  buffer.append(0n, 0n, data, true)
+  const fresh = buffer.read(generation)
+  assert.equal(fresh.preroll, true)
+  assert.notEqual(fresh.generation, generation)
+  buffer.finish()
+  assert.equal(buffer.read(fresh.generation).preroll, false)
+})
+
 test('prevents unbounded prefetch and reports malformed packet sizes across a seek', () => {
   const buffer = new BitmapSubtitleBuffer()
   buffer.open('pgs')

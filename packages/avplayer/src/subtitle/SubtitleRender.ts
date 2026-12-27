@@ -456,7 +456,12 @@ export default class SubtitleRender {
     const currentPort = this.currentPort
     const generation = this.packetGeneration
     const request = this.packets.read<pointer<AVPacketRef> | AVPacketSerialize>(this.leftPorts.get(currentPort),
-      packet => this.consumePacket(packet, currentPort, generation))
+      (packet, buffered) => this.consumePacket(packet, currentPort, generation, buffered), this.bitmap)
+    if (this.bitmap && request) {
+      return request.then(() => {
+        if (generation === this.packetGeneration && this.bitmapActive && this.loop && this.bitmaps.draining()) this.pull()
+      })
+    }
     if (this.render instanceof BitmapRender && request) {
       // A seek can replay many PES fragments before the first active
       // display. Drain them without a timer tick per packet. Stop at the
@@ -469,7 +474,7 @@ export default class SubtitleRender {
     return request
   }
 
-  private consumePacket(avpacket: pointer<AVPacketRef> | AVPacketSerialize, currentPort: string, generation: number) {
+  private consumePacket(avpacket: pointer<AVPacketRef> | AVPacketSerialize, currentPort: string, generation: number, buffered: boolean) {
     if (is.object(avpacket)) {
       avpacket = unserializeAVPacket(avpacket as AVPacketSerialize, this.avpacketPool?.alloc()) as pointer<AVPacketRef>
     }
@@ -488,7 +493,8 @@ export default class SubtitleRender {
       let ret = 0
       if (this.bitmap) {
         if (avpacket.data && avpacket.size > 0) {
-          this.bitmaps.append(avpacket.pts, avpacket.duration, mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)))
+          this.bitmaps.append(avpacket.pts, avpacket.duration, mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)),
+            buffered && avpacket.pts <= this.options.getCurrentTime() - this.delay)
         }
       }
       else {
