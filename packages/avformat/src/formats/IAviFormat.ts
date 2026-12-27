@@ -29,6 +29,7 @@ import { readInfo, readBmpHeader, readWavHeader } from './riff/iriff'
 import mktagle from '../function/mktagle'
 import type { AVIMainHeader, AVISample, AVIStreamContext } from './avi/type'
 import { AVFIndexFlags, AVIFlags } from './avi/type'
+import { xsubTimes, xsubWindow } from './avi/xsub'
 import { codecBmpTags } from './riff/riff'
 
 import {
@@ -45,6 +46,9 @@ import {
   AVMediaType,
   AVCodecID,
   type AVPacket,
+  type AVPacketSerialize,
+  AVStreamMetadataKey,
+  unserializeAVPacket,
   type AVStream,
   avMalloc,
   avFree,
@@ -68,6 +72,7 @@ import {
   INT32_MAX,
   INT64_MAX,
   AV_TIME_BASE_Q,
+  AV_MILLI_TIME_BASE_Q,
   AVPALETTE_SIZE,
   h264,
   hevc,
@@ -141,6 +146,10 @@ export default class IAviFormat extends IFormat {
   public type: AVFormat = AVFormat.AVI
 
   private context: AVIContext
+  private subtitleDelays = new Map<number, number>()
+  private subtitleResume = -1n
+  private seekSubtitles: AVPacketSerialize[] = []
+  private subtitleTimings = new WeakMap<AVISample, ReturnType<typeof xsubTimes>>()
 
   private options: IAviFormatOptions
 
@@ -441,6 +450,13 @@ export default class IAviFormat extends IFormat {
                 ) {
                   stream.codecpar.codecType = AVMediaType.AVMEDIA_TYPE_SUBTITLE
                   stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_XSUB
+                  if (stream.codecpar.width <= 0) stream.codecpar.width = this.context.header.dwWidth
+                  stream.codecpar.height = Math.abs(stream.codecpar.height) || this.context.header.dwHeight
+                  stream.timeBase.num = 1
+                  stream.timeBase.den = 1000
+                  // dwLength is a sample count, not subtitle milliseconds.
+                  stream.duration = NOPTS_VALUE_BIGINT
+                  if (size > 40) await formatContext.ioReader.skip(size - 40 + (size & 1))
                   break
                 }
                 if (size > 10 * 4 && size < (1 << 30) && size < this.context.fileSize) {
@@ -556,6 +572,21 @@ export default class IAviFormat extends IFormat {
                 break
               }
             }
+            break
+          }
+          case 'strn': {
+            const stream = formatContext.streams[formatContext.streams.length - 1]
+            if (!stream || !size || size > 65536) {
+              await formatContext.ioReader.skip(size + (size & 1))
+              break
+            }
+            const name = (await formatContext.ioReader.readString(size)).split('\0')[0].trim()
+            if (size & 1) await formatContext.ioReader.skip(1)
+            const language = /^Subtitle\s*-\s*([a-z]{2,3})(?:-|;|$)/i.exec(name)
+            if (language && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB) {
+              stream.metadata[AVStreamMetadataKey.LANGUAGE] = language[1].toLowerCase()
+            }
+            else if (name) stream.metadata[AVStreamMetadataKey.TITLE] = name
             break
           }
           case 'strd': {
@@ -752,6 +783,7 @@ export default class IAviFormat extends IFormat {
 
     if (!streamContext.samples) {
       streamContext.samples = []
+      streamContext.currentDts = BigInt(streamContext.dwStart)
     }
 
     if (indexSubType || entriesInUse < 0) {
@@ -865,6 +897,9 @@ export default class IAviFormat extends IFormat {
       const streamContext = stream.privData as AVIStreamContext
       if (!streamContext.samples) {
         streamContext.samples = []
+        // A deferred index load can occur much later than the initial
+        // probe. Its origin is the stream's start, not the current cursor.
+        streamContext.currentDts = BigInt(streamContext.dwStart)
       }
 
       if (tag[2] === 'p' && tag[3] === 'c') {
@@ -1039,7 +1074,62 @@ export default class IAviFormat extends IFormat {
     }
   }
 
+  public setSubtitleDelays(delays: [number, number][]) {
+    this.subtitleDelays = new Map(delays)
+  }
+
+  /** Probe an AVI index on the existing reader. No audio/video decoder is
+   * flushed when changing subtitle delay or enabling the second track. */
+  public async readSubtitleWindow(formatContext: AVIFormatContext, index: number, fromMs: bigint) {
+    const packets: AVPacketSerialize[] = []
+    const stream = formatContext.streams[index]
+    if (this.subtitleResume < 0n || stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_XSUB) return packets
+    const samples = (stream.privData as AVIStreamContext).samples
+    if (!samples?.length) return packets
+    const io = formatContext.ioReader
+    const resume = io.getPos()
+    const timing = async (sample: AVISample) => {
+      if (this.subtitleTimings.has(sample)) return this.subtitleTimings.get(sample)
+      if (sample.size < 53 || sample.size > 4 * 1024 * 1024 || sample.pos < this.context.moviList
+        || sample.pos + 8n + BigInt(sample.size) > this.context.fileSize) return null
+      await io.seek(sample.pos)
+      if (this.getStreamIndex(await io.readString(4)) !== index || await io.readUint32() !== sample.size) return null
+      const result = xsubTimes(await io.readBuffer(27))
+      this.subtitleTimings.set(sample, result)
+      return result
+    }
+    try {
+      const { start, end } = await xsubWindow(samples, this.subtitleResume, fromMs, timing)
+      let remaining = 16 * 1024 * 1024
+      for (let at = start; at < end && packets.length < 8192; at++) {
+        const sample = samples[at]
+        const cue = await timing(sample)
+        if (!cue || cue.start + cue.duration <= fromMs) continue
+        if (sample.size > remaining) break
+        remaining -= sample.size
+        await io.seek(sample.pos + 8n)
+        const data = await io.readBuffer(sample.size)
+        packets.push({
+          pts: cue.start, dts: cue.start, duration: cue.duration, timeBase: { num: 1, den: 1000 },
+          flags: AVPacketFlags.AV_PKT_FLAG_KEY, pos: sample.pos, streamIndex: index, sideData: [], data
+        })
+      }
+    }
+    catch (error) {
+      if (io.flags & IOFlags.ABORT) throw error
+      logger.warn('Ignoring unreadable XSUB index entry')
+    }
+    finally {
+      await io.seek(resume)
+    }
+    return packets
+  }
+
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
+    if (this.seekSubtitles.length) {
+      unserializeAVPacket(this.seekSubtitles.shift(), avpacket)
+      return 0
+    }
 
     if (this.context.currentIndex < 0) {
       if (this.context.nonInterleaved && formatContext.streams.length > 1) {
@@ -1148,6 +1238,14 @@ export default class IAviFormat extends IFormat {
     }
     if (!(stream.codecpar.flags & AVCodecParameterFlags.AV_CODECPAR_FLAG_NO_PTS)) {
       avpacket.pts = avpacket.dts
+    }
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB) {
+      const cue = xsubTimes(mapUint8Array(data, reinterpret_cast<size>(size as uint32)))
+      if (cue) {
+        avpacket.dts = cue.start
+        avpacket.pts = cue.start
+        avpacket.duration = cue.duration
+      }
     }
     streamContext.currentDts += this.getDuration(streamContext, size)
     this.context.remaining -= size
@@ -1296,6 +1394,8 @@ export default class IAviFormat extends IFormat {
 
     const now = formatContext.ioReader.getPos()
 
+    this.seekSubtitles = []
+    this.subtitleResume = -1n
     if (flags & AVSeekFlags.BYTE) {
       await formatContext.ioReader.seek(timestamp)
       if (!(flags & AVSeekFlags.ANY)) {
@@ -1354,7 +1454,7 @@ export default class IAviFormat extends IFormat {
       streamContext.currentSample = index
       pos = streamContext.samples[index].pos
       array.each(formatContext.streams, (st) => {
-        if (st !== stream) {
+        if (st !== stream && st.codecpar.codecId !== AVCodecID.AV_CODEC_ID_XSUB) {
           const stContext = st.privData as AVIStreamContext
           let timestamp = avRescaleQ(streamContext.currentDts, stream.timeBase, st.timeBase)
 
@@ -1391,6 +1491,22 @@ export default class IAviFormat extends IFormat {
       })
 
       if (pos !== NOPTS_VALUE_BIGINT) {
+        this.subtitleResume = pos
+        const mediaTime = avRescaleQ(timestamp, stream.timeBase, AV_MILLI_TIME_BASE_Q)
+        for (const track of formatContext.streams) {
+          if (track.codecpar.codecId !== AVCodecID.AV_CODEC_ID_XSUB) continue
+          const context = track.privData as AVIStreamContext
+          if (!context.samples?.length) continue
+          if (this.context.nonInterleaved) {
+            const next = context.samples.findIndex(sample => sample.pos >= pos)
+            context.currentSample = next < 0 ? context.samples.length : next
+            context.sampleEnd = next < 0
+          }
+          if (this.subtitleDelays.has(track.index)) {
+            const start = mediaTime - BigInt(this.subtitleDelays.get(track.index))
+            this.seekSubtitles.push(...await this.readSubtitleWindow(formatContext, track.index, start))
+          }
+        }
         await formatContext.ioReader.seek(pos)
         this.context.currentIndex = -1
       }

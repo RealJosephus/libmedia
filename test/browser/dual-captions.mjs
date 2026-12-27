@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from '../../.browser/node_modules/playwright/index.mjs'
+import withXsub from './avi-xsub.mjs'
 
 let root, server, origin, browser
 const reads = []
@@ -40,6 +41,9 @@ async function prepare() {
     '-map', '0:v', '-map', '1:s', '-map', '2:s', '-map', '3:s', '-c:v', 'libx264', '-g', '12', '-profile:v', 'baseline',
     '-c:s', 'copy', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra',
     '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
+  ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-bsf:v', 'h264_mp4toannexb', '-vtag', 'H264', 'video.avi'])
+  await write('subtitles.avi', withXsub(await readFile(join(root, 'video.avi'))))
+  ffmpeg(['-xerror', '-i', 'subtitles.avi', '-map', '0:s', '-c:s', 'dvdsub', '-f', 'matroska', 'decoded.mks'])
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-f', 'hls', '-hls_segment_type', 'fmp4',
     '-hls_playlist_type', 'vod', '-hls_time', '3', 'video.m3u8'])
   await write('movie.m3u8', [
@@ -101,6 +105,70 @@ after(async () => {
   server?.close()
   if (root) await rm(root, { recursive: true, force: true })
 })
+
+test('AVI DXSB and DXSA use packet clocks through independent seeks and reopening the disabled stream',
+  { timeout: 75000 }, async t => {
+    const page = await browser.newPage()
+    t.after(() => page.close())
+    page.on('console', message => { if (['error', 'warning'].includes(message.type())) t.diagnostic(message.text()) })
+    page.on('pageerror', error => t.diagnostic(error.stack))
+    await page.goto(origin)
+    const tracks = await page.evaluate(async () => {
+      const player = window.player = new AVPlayer({
+        container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+        delegateXsubSubtitles: true, checkUseMSE: () => false, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+      })
+      await player.load(location.origin + '/subtitles.avi')
+      const tracks = player.getSubtitleStreams()
+      await player.play({ video: true, audio: false, subtitleStreamId: tracks[0].id, secondarySubtitleStreamId: tracks[1].id })
+      return tracks
+    })
+    assert.deepEqual(tracks.map(track => track.language), ['en', 'fr'])
+    assert.ok(tracks.every(track => track.bitmapSubtitle && track.subtitleSupported))
+    await page.waitForFunction(() => Number(player.currentTime) > 400)
+    await page.evaluate(() => player.pause())
+    async function expectFrame(slot, tag, time, duration) {
+      const answer = await page.evaluate(async ({ slot, time }) => {
+        let header, generation = -1
+        for (let i = 0; i < 250; i++) {
+          const update = player.readBitmapSubtitles(generation, slot)
+          if (update) {
+            if (update.invalid || update.format !== 'xsub') throw Error('Invalid XSUB update')
+            generation = update.generation
+            if (update.header) header = update.header
+            const cue = update.packets.find(cue => cue.time === time)
+            if (cue) return {
+              tag: String.fromCharCode(...header.subarray(0, 4)),
+              width: new DataView(header.buffer).getUint32(4, true), height: new DataView(header.buffer).getUint32(8, true),
+              duration: cue.duration, alpha: header[3] === 65 ? [...cue.data.subarray(53, 57)] : null
+            }
+            if (update.ended) break
+          }
+          await new Promise(resolve => setTimeout(resolve, 16))
+        }
+        throw Error('Missing XSUB display at ' + time)
+      }, { slot, time })
+      assert.deepEqual(answer, { tag, width: 320, height: 180, duration, alpha: tag === 'DXSA' ? [0, 109, 245, 255] : null })
+    }
+    await expectFrame(0, 'DXSB', 250, 8550)
+    await expectFrame(1, 'DXSA', 250, 8550)
+    await page.evaluate(() => player.setSubtitleEnable(false))
+    await page.evaluate(() => player.seek(12500n))
+    await expectFrame(1, 'DXSA', 9125, 7775)
+    assert.equal(await page.evaluate(() => player.readBitmapSubtitles(-1)), null)
+    await page.evaluate(() => player.setSubtitleEnable(true))
+    await expectFrame(0, 'DXSB', 9125, 7775)
+    await page.evaluate(async () => {
+      player.setSubtitleDelay(5000, 1)
+      await player.setSubtitleEnable(true, 1)
+      await player.swapSubtitles()
+    })
+    await expectFrame(0, 'DXSA', 250, 8550)
+    await page.evaluate(() => player.seek(6500n))
+    await expectFrame(0, 'DXSA', 250, 8550)
+    await expectFrame(1, 'DXSB', 250, 8550)
+    await page.evaluate(() => player.destroy())
+  })
 
 for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3u8', true], ['movie.mpd', true]]) {
   test(file + (mse ? ' MediaSource' : ' software') + ' shares one clock between independently selected subtitles',

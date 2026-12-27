@@ -111,6 +111,7 @@ import type { IIsobmffFormatOptions } from '@libmedia/avformat/IIsobmffFormat'
 import type { IH264FormatOptions } from '@libmedia/avformat/IH264Format'
 import type { IHevcFormatOptions } from '@libmedia/avformat/IHevcFormat'
 import type { IVvcFormatOptions } from '@libmedia/avformat/IVvcFormat'
+import type IAviFormat from '@libmedia/avformat/IAviFormat'
 import type { IAviFormatOptions } from '@libmedia/avformat/IAviFormat'
 import type IMatroskaFormat from '@libmedia/avformat/IMatroskaFormat'
 import type { IMatroskaFormatOptions } from '@libmedia/avformat/IMatroskaFormat'
@@ -706,8 +707,8 @@ export default class DemuxPipeline extends Pipeline {
 
   public async setSubtitleDelays(taskId: string, delays: [number, number][]) {
     const task = this.tasks.get(taskId)
-    if (task?.realFormat === AVFormat.MATROSKA) {
-      const format = task.formatContext.iformat as IMatroskaFormat
+    if (task?.realFormat === AVFormat.MATROSKA || task?.realFormat === AVFormat.AVI) {
+      const format = task.formatContext.iformat as IMatroskaFormat | IAviFormat
       format.setSubtitleDelays(delays)
     }
   }
@@ -724,22 +725,25 @@ export default class DemuxPipeline extends Pipeline {
 
   public async replaySubtitle(taskId: string, index: number, position: bigint) {
     const task = this.tasks.get(taskId)
-    if (!task?.subtitleHistory || !task.cacheAVPackets.has(index)) return
+    if (!task?.cacheAVPackets.has(index)) return
     const stream = task.formatContext.streams[index]
     if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return
     const codec = stream.codecpar.codecId
     const format = codec === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE ? 'pgs'
       : codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE ? 'dvb'
         : codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE ? 'vobsub' : 'text'
-    const restore = task.realFormat === AVFormat.MATROSKA && task.lastSubtitleSeek > 0n && position < task.lastSubtitleSeek
+    const avi = task.realFormat === AVFormat.AVI && codec === AVCodecID.AV_CODEC_ID_XSUB
+    const restore = task.lastSubtitleSeek > 0n && (avi || task.realFormat === AVFormat.MATROSKA
+      && (position < task.lastSubtitleSeek || format === 'pgs' || format === 'dvb'))
+    if (!task.subtitleHistory && !restore) return
     const running = restore && task.loop?.isStarted()
     if (running) await task.loop.stopBeforeNextTick()
     try {
       this.clearSubtitleQueue(task, index)
-      const replay = task.subtitleHistory.replay(index, position, format)
+      const replay = task.subtitleHistory?.replay(index, position, format) ?? []
       if (restore) {
-        const matroska = task.formatContext.iformat as IMatroskaFormat
-        const missing = await matroska.readSubtitleWindow(task.formatContext, index, position, task.lastSubtitleSeek)
+        const reader = task.formatContext.iformat as IMatroskaFormat | IAviFormat
+        const missing = await reader.readSubtitleWindow(task.formatContext, index, position, task.lastSubtitleSeek)
         const seen = new Set(replay.map(packet => packet.pos + '/' + packet.pts))
         replay.unshift(...missing.filter(packet => !seen.has(packet.pos + '/' + packet.pts)))
       }
@@ -820,7 +824,15 @@ export default class DemuxPipeline extends Pipeline {
         }
       })
       task.rightIPCPorts.set(streamIndex, ipcPort)
-      if (position != null) await this.replaySubtitle(taskId, streamIndex, position)
+      if (position != null) {
+        try {
+          await this.replaySubtitle(taskId, streamIndex, position)
+        }
+        catch (error) {
+          await this.disconnectSubtitle(taskId, streamIndex)
+          throw error
+        }
+      }
 
       logger.debug(`connect stream ${streamIndex}, taskId: ${task.taskId}`)
     }

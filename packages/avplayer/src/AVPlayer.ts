@@ -281,6 +281,8 @@ export interface AVPlayerOptions {
   delegateBitmapSubtitles?: boolean
   /** The host accepts DVB subtitle PES payloads or raw DVB segments. */
   delegateDvbSubtitles?: boolean
+  /** The host accepts AVI DXSA/DXSB subtitles via readBitmapSubtitles. */
+  delegateXsubSubtitles?: boolean
   /**
    * dom 挂载元素
    * 
@@ -825,11 +827,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    */
   private isBitmapSubtitle(codec: AVCodecID) {
     return codec === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE || codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
-      || codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE
+      || codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE || codec === AVCodecID.AV_CODEC_ID_XSUB
   }
 
   private isCodecIdSupported(codecId: AVCodecID, codecType: AVMediaType, isMSE: boolean = false) {
     if (codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE) return !!this.options.delegateDvbSubtitles
+    if (codecId === AVCodecID.AV_CODEC_ID_XSUB) return !!this.options.delegateXsubSubtitles
     if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE || codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE) {
       return !!this.options.delegateBitmapSubtitles
     }
@@ -1538,6 +1541,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     source.running = false
     this.formatContext.streams = this.formatContext.streams.filter(stream => stream !== source.stream)
     source.stream = null
+    if (this.subtitleTaskId === taskId) this.subtitleTaskId = ''
     await AVPlayer.IOThread.closeSubtitleChannel(this.taskId, taskId)
     await AVPlayer.DemuxerThread.unregisterTask(taskId)
   }
@@ -1607,6 +1611,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       await this.releaseSubtitle(slot)
       slot.source = source
       slot.render = render
+      if (source.kind === 'rendition' && index === 0) this.subtitleTaskId = taskId
+      else if (index === 0 || this.subtitleTaskId === taskId) this.subtitleTaskId = ''
       if (this.status !== AVPlayerStatus.PLAYING) render.start()
     }
     catch (error) {
@@ -3942,6 +3948,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   public swapSubtitles() {
     return this.updateSubtitles(async () => {
       this.subtitleSlots.reverse()
+      const primary = this.subtitleSlots[0]
+      this.subtitleTaskId = primary.render && primary.source.kind === 'rendition' ? primary.source.taskId : ''
     })
   }
 
@@ -4009,7 +4017,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   public async getSubtitleList(slot: SubtitleSlot = 0) {
     const list = this.subtitleSources.filter(source => source.kind === 'rendition')
     if (!list.length) return AVPlayer.IOThread?.getSubtitleList(this.taskId)
-    const source = this.subtitleSlots[slot].source ?? list.find(item => item.taskId === this.subtitleTaskId)
+    const source = this.subtitleSlots[slot].source ?? (slot === 0 && this.subtitleTaskId
+      ? list.find(item => item.taskId === this.subtitleTaskId) : undefined)
     return {
       list: list.map(item => ({ lang: item.language, codec: item.title })),
       selectedIndex: source?.kind === 'rendition' ? source.index : -1

@@ -335,7 +335,19 @@ export default class SubtitleRender {
     const codecpar = this.options.codecpar
     const pgs = codecpar.codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
     const dvb = codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE
-    this.bitmap = pgs || dvb || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+    const xsub = codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB
+    this.bitmap = pgs || dvb || xsub || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+    if (xsub) {
+      // The AVI bitmap format carries the original projection surface and
+      // the fourcc selects an explicit (DXSA) or implicit (DXSB) palette alpha.
+      const header = new Uint8Array(12)
+      const view = new DataView(header.buffer)
+      view.setUint32(0, codecpar.codecTag, true)
+      view.setUint32(4, codecpar.width || this.options.videoWidth, true)
+      view.setUint32(8, codecpar.height || this.options.videoHeight, true)
+      this.bitmaps.open('xsub', header)
+      return
+    }
     if (this.bitmap) {
       this.bitmaps.open(pgs ? 'pgs' : dvb ? 'dvb' : 'vobsub',
         codecpar.extradataSize ? mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize)) : undefined)

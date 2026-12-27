@@ -5,6 +5,25 @@ import AssDialogueBuffer from '../packages/avplayer/src/subtitle/AssDialogueBuff
 import BitmapSubtitleBuffer from '../packages/avplayer/src/subtitle/BitmapSubtitleBuffer.ts'
 import SubtitlePacketHistory from '../packages/avpipeline/src/SubtitlePacketHistory.ts'
 import { subtitlesAtSeek } from '../packages/avformat/src/formats/matroska/subtitleCues.ts'
+import { xsubTimes, xsubWindow } from '../packages/avformat/src/formats/avi/xsub.ts'
+
+test('AVI seeks inspect sparse XSUB timestamps without rewinding the video or probing future chunks', async () => {
+  const cue = Buffer.from('[00:01:02.113-01:10:00.010]')
+  assert.deepEqual(xsubTimes(cue), { start: 62113n, duration: 4137897n })
+  assert.equal(xsubTimes(cue.subarray(1)), null)
+  assert.equal(xsubTimes(Buffer.from('[00:01:65.000-00:01:65.000]')), null)
+  const samples = Array.from({ length: 8192 }, (_, n) => ({ pos: BigInt(n * 64), start: BigInt(n * 4100) }))
+  const resume = samples[6000].pos
+  let reads = 0
+  const timing = async sample => {
+    assert.ok(sample.pos < resume)
+    reads++
+    return { start: sample.start, duration: 3900n }
+  }
+  assert.deepEqual(await xsubWindow(samples, resume, samples[5997].start + 1350n, timing), { start: 5997, end: 6000 })
+  assert.ok(reads < 16)
+  assert.deepEqual(await xsubWindow(samples, 0n, 0n, timing), { start: 0, end: 0 })
+})
 
 test('two delayed cue windows preserve overlapping text, markup and stable membership between frames', () => {
   const first = new TextSubtitleBuffer(), second = new TextSubtitleBuffer()
