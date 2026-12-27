@@ -6,6 +6,49 @@ import BitmapSubtitleBuffer from '../packages/avplayer/src/subtitle/BitmapSubtit
 import SubtitlePacketHistory from '../packages/avpipeline/src/SubtitlePacketHistory.ts'
 import { subtitlesAtSeek } from '../packages/avformat/src/formats/matroska/subtitleCues.ts'
 import { xsubTimes, xsubWindow } from '../packages/avformat/src/formats/avi/xsub.ts'
+import { timestampOffset, mapInlineTimes, mp4Cues, webmCue } from '../packages/avformat/src/formats/webvtt/cues.ts'
+
+test('history and lookahead retain both sides of a short gap without changing actual end times', () => {
+  const view = new TextSubtitleBuffer()
+  view.append(200n, 700n, 'leaving', true, 0n, 'vertical:rl position:45%', 'left')
+  view.append(1300n, 500n, 'entering', false, 0n)
+  assert.deepEqual(view.read(900), [])
+  const both = view.read(1100, 200, 350)
+  assert.equal(view.read(1250, 200, 350), both)
+  assert.deepEqual(both.map(cue => cue.text), ['leaving', 'entering'])
+  assert.deepEqual([both[0].identifier, both[0].settings, both[0].end], ['left', 'vertical:rl position:45%', 900])
+  assert.deepEqual(view.read(1250.1, 200, 350).map(cue => cue.text), ['entering'])
+  assert.deepEqual(view.read(1200), [])
+  assert.deepEqual(view.read(1200, 0, 350).map(cue => cue.text), ['leaving'])
+})
+
+test('WebVTT timestamp maps preserve inline word times across local offsets and 33-bit MPEG clock wraps', () => {
+  const offset = timestampOffset('Kind: captions\nX-TIMESTAMP-MAP= MPEGTS:900000, LOCAL:00:00:02.500')
+  assert.equal(offset, 7500n)
+  assert.equal(mapInlineTimes('<b>first</b><00:03.250> word', offset), '<b>first</b><00:00:10.750> word')
+  const wrap = 1n << 33n
+  assert.equal(timestampOffset('X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:90000', wrap / 90n), wrap / 90n + 1000n)
+  assert.equal(timestampOffset('X-TIMESTAMP-MAP=LOCAL:invalid,MPEGTS:1'), null)
+  assert.equal(timestampOffset('X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:' + wrap), null)
+})
+
+test('simultaneous ISO-BMFF and WebM WebVTT cues preserve the right settings, identifiers and line breaks', () => {
+  const box = (tag, ...parts) => {
+    const data = Buffer.concat([Buffer.alloc(8), ...parts.map(part => Buffer.from(part))])
+    data.writeUInt32BE(data.length)
+    data.write(tag, 4)
+    return data
+  }
+  const bytes = Buffer.concat([box('vttc', box('iden', 'A'), box('sttg', 'line:32%'), box('payl', 'First\nline')),
+    box('vttc', box('payl', 'Second'), box('sttg', 'vertical:lr')), box('vtte')])
+  const text = event => [event.identifier?.toString(), event.settings?.toString(), event.text.toString()]
+  assert.deepEqual(mp4Cues(bytes).map(text), [['A', 'line:32%', 'First\nline'], [undefined, 'vertical:lr', 'Second']])
+  assert.deepEqual(text(webmCue(Buffer.from('A\r\nline:32%\nFirst\nline'))), ['A', 'line:32%', 'First\nline'])
+  assert.equal(webmCue(Buffer.from('malformed')), null)
+  assert.deepEqual(mp4Cues(box('vtte')), [])
+  assert.deepEqual(mp4Cues(bytes.subarray(0, 25)), [])
+  assert.deepEqual(mp4Cues(box('vttc', Buffer.of(0, 0, 0, 3, 112, 97, 121, 108))), [])
+})
 
 test('AVI seeks inspect sparse XSUB timestamps without rewinding the video or probing future chunks', async () => {
   const cue = Buffer.from('[00:01:02.113-01:10:00.010]')

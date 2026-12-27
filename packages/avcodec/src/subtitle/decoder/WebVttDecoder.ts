@@ -27,6 +27,8 @@ import {
   type AVPacket,
   type AVSubtitle,
   getAVPacketData,
+  getAVPacketSideData,
+  AVPacketSideDataType,
   AVSubtitleType,
   type AVRational
 } from '@libmedia/avutil'
@@ -36,6 +38,7 @@ import {
 } from '@libmedia/avutil/internal'
 
 import { text, time } from '@libmedia/common'
+import { mapUint8Array } from '@libmedia/cheap'
 import Decoder from './Decoder'
 
 export default class WebVttDecoder extends Decoder {
@@ -44,6 +47,8 @@ export default class WebVttDecoder extends Decoder {
     pts: int64
     duration: int64
     context: string
+    settings?: string
+    identifier?: string
     timeBase: AVRational
   }[]
 
@@ -52,67 +57,38 @@ export default class WebVttDecoder extends Decoder {
     this.queue = []
   }
 
-  private findTimelineTag(constant: string) {
-    const start = constant.indexOf('<')
-    if (start >= 0) {
-      const end = constant.indexOf('>', start)
-      if (end > start) {
-        if (/^(\d{2,}:)?\d{2}:\d{2}\.\d{1,3}$/.test(constant.substring(start + 1, end))) {
-          return {
-            start,
-            end
-          }
-        }
-      }
-    }
-    return {
-      start: -1,
-      end: -1
-    }
-  }
-
   public sendAVPacket(avpacket: pointer<AVPacket>): int32 {
-    let context = text.decode(getAVPacketData(avpacket))
+    const context = text.decode(getAVPacketData(avpacket))
+    if (!context || context === '\0') return 0
+    const sideText = (type: AVPacketSideDataType) => {
+      const field = getAVPacketSideData(avpacket, type)
+      return field ? text.decode(mapUint8Array(field.data, field.size)) : undefined
+    }
+    const settings = sideText(AVPacketSideDataType.AV_PKT_DATA_WEBVTT_SETTINGS)
+    const identifier = sideText(AVPacketSideDataType.AV_PKT_DATA_WEBVTT_IDENTIFIER)
     let startPts = avpacket.pts
     const endPts = startPts + avpacket.duration
-
-    const cache: string[] = []
-
-    while (true) {
-      const { start, end } = this.findTimelineTag(context)
-      if (start < 0) {
-        break
+    let at = 0, visible = ''
+    const push = (end: int64) => {
+      if (visible && end > startPts) {
+        this.queue.push({
+          context: visible, settings, identifier, pts: startPts, duration: end - startPts,
+          timeBase: { den: avpacket.timeBase.den, num: avpacket.timeBase.num }
+        })
       }
-      const pts = time.hhColonDDColonSSDotMill2Int64(context.substring(start + 1, end))
-
-      cache.push(context.substring(0, start))
-
-      this.queue.push({
-        context: cache.join(''),
-        pts: startPts,
-        duration: pts - startPts,
-        timeBase: {
-          den: avpacket.timeBase.den,
-          num: avpacket.timeBase.num
-        }
-      })
-
-      startPts = pts
-      context = context.substring(end + 1)
     }
-
-    cache.push(context)
-
-    this.queue.push({
-      context: cache.join(''),
-      pts: startPts,
-      duration: endPts - startPts,
-      timeBase: {
-        den: avpacket.timeBase.den,
-        num: avpacket.timeBase.num
-      }
-    })
-
+    const timestamps = /<((?:\d{2,}:)?\d{2}:\d{2}\.\d{1,3})>/g
+    let match: RegExpExecArray
+    while ((match = timestamps.exec(context))) {
+      visible += context.slice(at, match.index)
+      at = timestamps.lastIndex
+      const pts = time.hhColonDDColonSSDotMill2Int64(match[1])
+      if (pts <= startPts || pts >= endPts) continue
+      push(pts)
+      startPts = pts
+    }
+    visible += context.slice(at)
+    push(endPts)
     return 0
   }
 
@@ -126,6 +102,8 @@ export default class WebVttDecoder extends Decoder {
       sub.rects.push({
         type: AVSubtitleType.SUBTITLE_WEBVTT,
         text: item.context,
+        settings: item.settings,
+        identifier: item.identifier,
         flags: 0
       })
       return 1

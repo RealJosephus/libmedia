@@ -136,6 +136,8 @@ export const defaultStyle = {
 export default class AssRender {
   private store: Store
 
+  private webvtt: HTMLDivElement[] = []
+
   private resampling_ = 'video_height'
 
   private resize_: Function
@@ -310,6 +312,44 @@ export default class AssRender {
     }
   }
 
+  public renderWebVtt(cue: VTTCue) {
+    const node = this.store.box.ownerDocument.createElement('div')
+    node.className = 'ASS-dialogue'
+    node.append(cue.getCueAsHTML())
+    const style = node.style
+    style.cssText = 'font: 16px/1.25 Arial, sans-serif; font-size: 5.55cqh; color: white; text-shadow: 0 0 .11em black, 0 0 .05em black; white-space: pre-wrap; overflow-wrap: anywhere'
+    this.store.box.style.containerType = 'size'
+    if (cue.vertical) style.writingMode = 'vertical-' + cue.vertical
+    style.textAlign = cue.align
+    const align = !cue.positionAlign || cue.positionAlign === 'auto' ? cue.align : cue.positionAlign
+    const factor = ['start', 'left', 'line-left'].includes(align) ? 0
+      : ['end', 'right', 'line-right'].includes(align) ? 1 : 0.5
+    const position = cue.position === 'auto' ? factor * 100 : cue.position
+    const space = factor === 0 ? 100 - position : factor === 1 ? position : 2 * Math.min(position, 100 - position)
+    style.inlineSize = Math.min(space, cue.size) + '%'
+    style.insetInlineStart = position + '%'
+    let block = 0
+    if (cue.line === 'auto') {
+      node.dataset.autoLine = 'true'
+      const earlier = this.webvtt.filter(item => item.dataset.autoLine && item.style.writingMode === style.writingMode)
+      const occupied = earlier.reduce((n, item) => n + (cue.vertical ? item.offsetWidth : item.offsetHeight), 0)
+      style.insetBlockEnd = 'calc(4% + ' + occupied + 'px)'
+    }
+    else if (cue.snapToLines) {
+      if (cue.line < 0) style.insetBlockEnd = (-cue.line - 1) * 1.25 + 'em'
+      else style.insetBlockStart = cue.line * 1.25 + 'em'
+    }
+    else {
+      style.insetBlockStart = cue.line + '%'
+      block = cue.lineAlign === 'end' ? -100 : cue.lineAlign === 'center' ? -50 : 0
+    }
+    const dx = cue.vertical ? cue.vertical === 'rl' ? -block : block : -factor * 100
+    const dy = cue.vertical ? -factor * 100 : block
+    style.transform = 'translate(' + dx + '%, ' + dy + '%)'
+    this.store.box.append(node)
+    this.webvtt.push(node)
+  }
+
   public clear(pts: int64) {
     const now = static_cast<double>(pts) / 1000
     for (let i = this.store.actives.length - 1; i >= 0; i -= 1) {
@@ -324,6 +364,8 @@ export default class AssRender {
   }
 
   public clearAll() {
+    this.webvtt.forEach(node => node.remove())
+    this.webvtt.length = 0
     for (let i = this.store.actives.length - 1; i >= 0; i -= 1) {
       const dia = this.store.actives[i]
       dia.$div.remove()
@@ -335,6 +377,7 @@ export default class AssRender {
   public resize() {
     const actions = this.store.actives.slice()
     this.resize_()
+    this.webvtt.forEach(node => this.store.box.append(node))
     for (let i = 0; i < actions.length; i++) {
       this.framing(actions[i].__dialogue)
     }

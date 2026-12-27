@@ -35,7 +35,9 @@ import createIsobmffContext from './isobmff/function/createIsobmffContext'
 import createIsobmffStreamContext from './isobmff/function/createIsobmffStreamContext'
 import digital2Tag from '../function/digital2Tag'
 
-import { memcpyFromUint8Array, mapSafeUint8Array, memcpy } from '@libmedia/cheap'
+import { memcpyFromUint8Array, mapSafeUint8Array } from '@libmedia/cheap'
+import { mp4Cues } from './webvtt/cues'
+import writePayload from './webvtt/writePayload'
 
 import {
   AVDiscard,
@@ -48,7 +50,8 @@ import {
   type AVPacket,
   type AVStream,
   avMalloc,
-  avMallocz,
+  getAVPacketData,
+  copyAVPacketProps,
   createAVPacket,
   addAVPacketData,
   addAVPacketSideData,
@@ -57,7 +60,6 @@ import {
   AVPacketSideDataType,
   avRescaleQ,
   errorType,
-  intread,
   encryptionInfo2SideData,
   AVCodecParameterFlags
 } from '@libmedia/avutil'
@@ -439,35 +441,16 @@ export default class IIsobmffFormat extends IFormat {
       addAVPacketData(avpacket, data, len)
       await formatContext.ioReader.readBuffer(len, mapSafeUint8Array(data, len))
 
-      if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_WEBVTT
-        && avpacket.size >= 8
-      ) {
-        const tag = static_cast<uint32>(intread.rb32(avpacket.data + 4))
-        const packetSize = avpacket.size
-        if (tag === mktag(BoxType.VTTE)) {
-          if (packetSize === 8) {
-            const newData: pointer<uint8> = avMallocz(1)
-            addAVPacketData(avpacket, newData, 1)
-            avpacket.size = 1
-          }
+      if (!encryption && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_WEBVTT) {
+        const cues = mp4Cues(getAVPacketData(avpacket))
+        for (let i = 1; i < cues.length; i++) {
+          const simultaneous = createAVPacket()
+          copyAVPacketProps(simultaneous, avpacket)
+          writePayload(simultaneous, cues[i])
+          formatContext.interval.packetBuffer.push(simultaneous)
         }
-        if (packetSize > 8 && (tag === mktag(BoxType.VTTE) || tag === mktag(BoxType.VTTC))) {
-          let start: pointer<uint8> = (avpacket.data + 8) as pointer<uint8>
-          const end: pointer<uint8> = (avpacket.data + packetSize) as pointer<uint8>
-          while (start < end) {
-            const size = intread.rb32(start)
-            const tag = static_cast<uint32>(intread.rb32(start + 4))
-            if (tag === mktag(BoxType.PAYL) && size > 8) {
-              const newData: pointer<uint8> = avMalloc(size - 8)
-              memcpy(newData, (start + 8) as pointer<uint8>, size - 8)
-              addAVPacketData(avpacket, newData, size - 8)
-              break
-            }
-            else {
-              start = reinterpret_cast<pointer<uint8>>(start + size)
-            }
-          }
-        }
+        // vtte is an empty sample at the end of a cue.
+        writePayload(avpacket, cues[0] || { text: Uint8Array.of(0) })
       }
 
       if (stream.sideData[AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA]

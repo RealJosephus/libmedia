@@ -28,6 +28,8 @@ import IFormat from './IFormat'
 import { isFontAttachment, restoreNonFontAttachments } from './matroska/attachmentData'
 import { matroskaAssDialogue, matroskaAssHeader } from './matroska/assDialogue'
 import { subtitlesAtSeek, type IndexedSubtitle } from './matroska/subtitleCues'
+import { webmCue, mapInlineTimes } from './webvtt/cues'
+import writePayload from './webvtt/writePayload'
 import { EBMLId, MATROSKABlockAddIdType, MATROSKALacingMode, MATROSKATrackEncodingComp, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
 import type { Additions, Cluster, ClusterIndex, MatroskaContext, TrackEntry } from './matroska/type'
 import { EbmlSyntaxAttachments, EbmlSyntaxBlockGroup, EbmlSyntaxChapters, EbmlSyntaxCluster, EbmlSyntaxCues, EbmlSyntaxHeadSeek,
@@ -56,6 +58,7 @@ import {
   avFree,
   createAVPacket,
   destroyAVPacket,
+  unrefAVPacket,
   serializeAVPacket,
   type AVPacketSerialize,
   getAVPacketData,
@@ -1033,6 +1036,17 @@ export default class IMatroskaFormat extends IFormat {
       if (additions) {
         this.parseAdditions(avpacket, additions, stream)
       }
+      if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_WEBVTT) {
+        if (track.codecId.startsWith('D_WEBVTT/')) {
+          const payload = webmCue(getAVPacketData(avpacket))
+          if (payload) writePayload(avpacket, payload)
+        }
+        else if (track.codecId === 'S_TEXT/WEBVTT') {
+          const content = text.decode(getAVPacketData(avpacket))
+          const mapped = mapInlineTimes(content, avRescaleQ(pts, stream.timeBase, AV_MILLI_TIME_BASE_Q))
+          if (content !== mapped) writePayload(avpacket, { text: text.encode(mapped) })
+        }
+      }
       if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_SSA
         || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ASS
       ) {
@@ -1089,7 +1103,7 @@ export default class IMatroskaFormat extends IFormat {
       const cue = this.seekSubtitles.shift()
       const cluster = this.preparedSubtitles.get(cue) || await this.readIndexedSubtitle(formatContext, cue)
       this.preparedSubtitles.delete(cue)
-      if (cluster && await this.parseBlock(formatContext, avpacket, cluster, cue) === 0) return 0
+      if (cluster && await this.parseSubtitleBlock(formatContext, avpacket, cluster, cue)) return 0
     }
 
     const now = formatContext.ioReader.getPos()
@@ -1178,6 +1192,20 @@ export default class IMatroskaFormat extends IFormat {
       return this.readAVPacket(formatContext, avpacket)
     }
     return 0
+  }
+
+  private async parseSubtitleBlock(formatContext: AVIFormatContext, packet: pointer<AVPacket>, cluster: Cluster, cue: IndexedSubtitle) {
+    const previous = formatContext.interval.packetBuffer.length
+    try {
+      return await this.parseBlock(formatContext, packet, cluster, cue) === 0
+    }
+    catch (error) {
+      unrefAVPacket(packet)
+      formatContext.interval.packetBuffer.splice(previous).forEach(item => destroyAVPacket(item))
+      if (formatContext.ioReader.flags & IOFlags.ABORT) throw error
+      logger.warn('Ignoring malformed indexed subtitle block')
+      return false
+    }
   }
 
   private async readIndexedSubtitle(formatContext: AVIFormatContext, cue: IndexedSubtitle): Promise<Cluster> {
@@ -1278,7 +1306,7 @@ export default class IMatroskaFormat extends IFormat {
         const packet = createAVPacket()
         const previous = formatContext.interval.packetBuffer.length
         try {
-          if (await this.parseBlock(formatContext, packet, cluster, cue) === 0) {
+          if (await this.parseSubtitleBlock(formatContext, packet, cluster, cue)) {
             packets.push(serializeAVPacket(packet))
             bytes += packet.size
             for (let i = previous; i < formatContext.interval.packetBuffer.length; i++) {
@@ -1477,7 +1505,7 @@ export default class IMatroskaFormat extends IFormat {
           if (this.subtitleDelays.has(subtitle.index)) delays.set(track.number, this.subtitleDelays.get(subtitle.index))
         }
         const dependent = bitmaps.filter(track => track.codecId !== 'S_VOBSUB'
-          && (!this.subtitleDelays.size || delays.has(track.number)))
+          && delays.has(track.number))
         const seek = subtitlesAtSeek(this.context.cues.entry, new Set(tracks.map(t => t.number)), target,
           pos - this.context.segmentStart, new Set(bitmaps.map(t => t.number)), delays, new Set(dependent.map(t => t.number)))
         this.seekSubtitles = await this.restoreSubtitleHistory(formatContext, seek)

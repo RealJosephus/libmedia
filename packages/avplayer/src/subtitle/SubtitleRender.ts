@@ -27,7 +27,7 @@ import AssRender from './AssRender'
 import AssDialogueBuffer from './AssDialogueBuffer'
 import BitmapSubtitleBuffer from './BitmapSubtitleBuffer'
 import SubtitlePacketReader from './SubtitlePacketReader'
-import TextSubtitleBuffer from './TextSubtitleBuffer'
+import TextSubtitleBuffer, { type TextSubtitleCue } from './TextSubtitleBuffer'
 import { type AssEvent, AssEventType, ass } from '@libmedia/avformat/internal'
 import { parseEffect } from 'ass-compiler/src/parser/effect'
 import { parseText } from 'ass-compiler/src/parser/text'
@@ -244,6 +244,8 @@ export default class SubtitleRender {
   private delay: int64
 
   private textCues = new TextSubtitleBuffer()
+  private textTrack = false
+  private visibleText?: readonly TextSubtitleCue[]
   private delegatedText = false
   private active = false
   private assDialogues = new AssDialogueBuffer()
@@ -284,7 +286,7 @@ export default class SubtitleRender {
       }
 
       const currentTime = this.options.getCurrentTime() - this.delay
-      const hasActiveDialogues = this.render.clear(currentTime)
+      const hasActiveDialogues = this.textTrack ? this.renderText(currentTime) : this.render.clear(currentTime)
       if (!this.queue.length && this.ended && !hasActiveDialogues) {
         this.loop.stop()
         return
@@ -299,7 +301,7 @@ export default class SubtitleRender {
         if (event.Start > currentTime) {
           break
         }
-        if (event.End > currentTime && !this.delegatedAss && !this.delegatedText) {
+        if (!this.textTrack && event.End > currentTime && !this.delegatedAss && !this.delegatedText) {
           this.render.render(event)
         }
         this.queue.shift()
@@ -337,6 +339,7 @@ export default class SubtitleRender {
     const dvb = codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE
     const xsub = codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB
     this.bitmap = pgs || dvb || xsub || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+    this.textTrack = !this.bitmap && codecpar.codecId !== AVCodecID.AV_CODEC_ID_ASS && codecpar.codecId !== AVCodecID.AV_CODEC_ID_SSA
     if (xsub) {
       // The AVI bitmap format carries the original projection surface and
       // the fourcc selects an explicit (DXSA) or implicit (DXSB) palette alpha.
@@ -370,7 +373,9 @@ export default class SubtitleRender {
           }
           else {
             const webvtt = rect.type === AVSubtitleType.SUBTITLE_WEBVTT
-            this.textCues.append(subtitle.pts, subtitle.duration, rect.text, webvtt, this.options.getCurrentTime() - this.delay)
+            this.textCues.append(subtitle.pts, subtitle.duration, rect.text, webvtt, this.options.getCurrentTime() - this.delay,
+              rect.settings, rect.identifier)
+            if (this.active && !this.loop.isStarted()) this.renderText(this.options.getCurrentTime() - this.delay)
             this.queue.push(webvtt
               ? this.webvtt2AssEvent(rect.text, subtitle.pts, subtitle.pts + subtitle.duration)
               : this.text2AssEvent(rect.text, subtitle.pts, subtitle.pts + subtitle.duration))
@@ -379,6 +384,23 @@ export default class SubtitleRender {
       }
     })
     this.decoder.open(this.options.codecpar)
+  }
+
+  private renderText(time: bigint) {
+    if (!this.active || this.delegatedText || this.delegatedAss || !this.textTrack) return false
+    const cues = this.textCues.read(Number(time))
+    if (cues !== this.visibleText) {
+      this.visibleText = cues
+      this.render.clearAll()
+      for (const event of cues) {
+        if (event.cue) this.render.renderWebVtt(event.cue)
+        else {
+          const start = BigInt(event.start), end = BigInt(event.end)
+          this.render.render(event.webvtt ? this.webvtt2AssEvent(event.text, start, end) : this.text2AssEvent(event.text, start, end))
+        }
+      }
+    }
+    return !!cues.length
   }
 
   private text2AssEvent(text: string, start: int64, end: int64) {
@@ -494,6 +516,7 @@ export default class SubtitleRender {
   }
 
   public stop() {
+    this.visibleText = undefined
     this.active = false
     this.bitmapActive = false
     this.loop.stop()
@@ -519,6 +542,7 @@ export default class SubtitleRender {
     this.render.clearAll()
     this.assDialogues.reset()
     this.textCues.reset()
+    this.visibleText = undefined
   }
 
   public readAssDialogues(generation: number, count: number) {
@@ -534,16 +558,19 @@ export default class SubtitleRender {
     return this.bitmaps.read(generation)
   }
 
-  public readTextSubtitles(mediaTimeMs: number, lookaheadMs: number) {
+  public readTextSubtitles(mediaTimeMs: number, lookaheadMs: number, historyMs = 0) {
     const position = mediaTimeMs - Number(this.delay)
     if (this.active && !this.ended && (this.queue.length < 6
       || this.queue.length < 256 && Number(this.queue[this.queue.length - 1].Start) < position + lookaheadMs)) this.pull()
-    return this.textCues.read(position, lookaheadMs)
+    return this.textCues.read(position, lookaheadMs, historyMs)
   }
 
   public delegateText(enabled: boolean) {
+    if (this.delegatedText === enabled) return
     this.delegatedText = enabled
+    this.visibleText = undefined
     if (enabled) this.render.clearAll()
+    else this.renderText(this.options.getCurrentTime() - this.delay)
   }
 
   public delegateAss(enabled: boolean) {
@@ -586,6 +613,11 @@ export default class SubtitleRender {
 
   public setDelay(d: int64) {
     this.delay = d
+    if (this.active) this.renderText(this.options.getCurrentTime() - this.delay)
+  }
+
+  public getPreroll() {
+    return this.textTrack ? 1000n : 0n
   }
 
   public getDelay() {

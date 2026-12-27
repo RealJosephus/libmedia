@@ -49,6 +49,8 @@ export interface AVSubtitleRect {
   flags: int32
   type: AVSubtitleType
   text: string
+  settings?: string
+  identifier?: string
 }
 
 export interface AVSubtitle {

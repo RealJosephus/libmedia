@@ -61,6 +61,7 @@ import {
   IOError
 } from '@libmedia/common/io'
 import readBlock from './webvtt/readBlock'
+import { mapInlineTimes, timestampOffset } from './webvtt/cues'
 
 export default class IWebVttFormat extends IFormat {
 
@@ -76,6 +77,8 @@ export default class IWebVttFormat extends IFormat {
   }[]
   private index: int32
   private baseTs: int64
+  private referenceTs?: bigint
+  private nextSegment = false
 
   constructor() {
     super()
@@ -89,7 +92,12 @@ export default class IWebVttFormat extends IFormat {
   private async readChunk(formatContext: AVIFormatContext) {
     const reader = formatContext.ioReader
     const pos = reader.getPos()
-    const chunk = await readBlock(() => reader.readLine(), () => reader.error === IOError.END)
+    if (this.nextSegment) {
+      this.baseTs = 0n
+      this.nextSegment = false
+    }
+    const chunk = await readBlock(() => reader.readLine(), () => reader.error === IOError.END,
+      reader.flags & IOFlags.SLICE ? () => { this.nextSegment = true } : undefined)
     return { chunk, pos }
   }
 
@@ -108,22 +116,8 @@ export default class IWebVttFormat extends IFormat {
         })
         continue
       }
-      if (/^X-TIMESTAMP-MAP/.test(chunk)) {
-        const value = chunk.split('=')[1]
-        const items = value.split(',')
-        let local = 0n
-        let ts = 0n
-        items.forEach((t) => {
-          const l = t.split(':')
-          if (l[0] === 'LOCAL') {
-            l.shift()
-            local = time.hhColonDDColonSSDotMill2Int64(l.join(':').trim())
-          }
-          else if (l[0] === 'MPEGTS') {
-            ts = BigInt(+l[1]) * 1000n / 90000n
-          }
-        })
-        this.baseTs = ts - local
+      if (/^X-TIMESTAMP-MAP\s*=/mi.test(chunk) && !chunk.includes('-->')) {
+        this.baseTs = timestampOffset(chunk, this.referenceTs) ?? 0n
         continue
       }
 
@@ -137,24 +131,14 @@ export default class IWebVttFormat extends IFormat {
         identifier = lines.shift().trim()
       }
 
-      let times = lines.shift().split('-->')
-      const startTs = time.hhColonDDColonSSDotMill2Int64(times.shift()) + this.baseTs
-
-      times = times.shift().trim().split(' ')
-
-      const endTs = time.hhColonDDColonSSDotMill2Int64(times.shift()) + this.baseTs
-
-      if (endTs <= startTs) {
-        continue
-      }
-
-      times = times.filter((t) => t !== '')
-
-      if (times.length) {
-        options = times.join(' ')
-      }
-
-      const context = lines.join('\n').trim()
+      const timing = /^((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{1,3})[ \t]+-->[ \t]+((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{1,3})(?:[ \t]+(.*))?$/.exec(lines.shift()?.trim() || '')
+      if (!timing) continue
+      const startTs = time.hhColonDDColonSSDotMill2Int64(timing[1]) + this.baseTs
+      const endTs = time.hhColonDDColonSSDotMill2Int64(timing[2]) + this.baseTs
+      if (endTs <= startTs) continue
+      this.referenceTs = startTs
+      options = timing[3]
+      const context = mapInlineTimes(lines.join('\n').trim(), this.baseTs)
 
       if (!context) {
         continue
@@ -250,9 +234,17 @@ export default class IWebVttFormat extends IFormat {
           if (last.startTs === cue.startTs
               && last.endTs === cue.endTs
               && last.context === cue.context
+              && last.options === cue.options
+              && last.identifier === cue.identifier
           ) {
             return this.readAVPacket(formatContext, avpacket)
           }
+        }
+        // A sliced source seeks by reopening a segment. Only the most
+        // recent display is needed for overlap detection between slices.
+        if (this.index) {
+          this.queue.length = 0
+          this.index = 0
         }
         this.queue.push(cue)
         stream.nbFrames++
@@ -306,6 +298,8 @@ export default class IWebVttFormat extends IFormat {
       await formatContext.ioReader.seek(seekTime, true)
       this.queue.length = 0
       this.baseTs = 0n
+      this.nextSegment = false
+      this.referenceTs = seekTime
       this.index = 0
       return 0n
     }

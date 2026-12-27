@@ -23,13 +23,21 @@ async function prepare() {
       const file = language + '-' + (i + 1) + '.vtt'
       playlist.push('#EXTINF:3,', file)
       const cue = stamp(3 * i) + ' --> ' + stamp(3 * (i + 1)) + '\n' + language + ' ' + i
-      await write(file, 'WEBVTT\n\n' + cue + '\n\n')
+      const mapped = i % 2
+        ? 'WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000, MPEGTS:' + i * 270000 + '\n\n'
+          + stamp(0) + ' --> ' + stamp(3) + '\n' + language + ' ' + i
+        : 'WEBVTT\n\n' + cue
+      await write(file, mapped + '\n\n')
       cues.push((i + 1) + '\n' + cue.replaceAll('.', ','))
     }
     await write(language + '.srt', cues.join('\n\n') + '\n\n')
     await write(language + '.m3u8', [...playlist, '#EXT-X-ENDLIST', ''].join('\n'))
   }
-  await write('side.vtt', 'WEBVTT\n\n00:00:00.000 --> 00:00:17.900\nSide caption\n\n')
+  await write('side.vtt', [
+    'WEBVTT', 'X-TIMESTAMP-MAP=LOCAL:00:00:05.000,MPEGTS:0', '',
+    'East', '00:00:05.000 --> 00:00:13.275 vertical:rl line:35%,center position:60%,line-right size:55% align:end',
+    '<b>Side caption</b>', '', 'West', '00:00:13.625 --> 00:00:22.900 line:-1', 'Next caption', ''
+  ].join('\n'))
   await write('styled.ass', [
     '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 320', 'PlayResY: 180', '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
@@ -243,6 +251,28 @@ for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3
           player.delegateText(true, 1)
         }, tracks.find(track => track.title === 'Side').id)
         await expectPair('en 0', 'Side caption')
+        assert.deepEqual(await page.evaluate(() => {
+          const event = player.readTextSubtitles(1)[0], vtt = event.cue
+          return [event.start, event.end, vtt.id, vtt.vertical, vtt.position, vtt.size, vtt.line, vtt.snapToLines, vtt.align]
+        }), [0, 8275, 'East', 'rl', 60, 55, 35, false, 'end'])
+        // A paused, previously delegated track may have consumed its entire
+        // queue. The original caption must be present in this same call.
+        assert.equal(await page.evaluate(() => {
+          player.delegateText(false, 1)
+          const line = document.querySelector('.ASS-dialogue')
+          return line?.textContent === 'Side caption' && getComputedStyle(line).writingMode === 'vertical-rl'
+        }), true)
+        await page.evaluate(async () => { player.setSubtitleDelay(-8000, 1); await player.setSubtitleEnable(true, 1) })
+        await page.locator('.ASS-dialogue').filter({ hasText: 'Next caption' }).waitFor({ timeout: 5000 })
+        await page.evaluate(async () => {
+          player.delegateText(true, 1)
+          player.setSubtitleDelay(0, 1)
+          await player.setSubtitleEnable(true, 1)
+        })
+        await seek(8400)
+        await page.waitForFunction(() => player.readTextSubtitles(1, 8400, 350, 350).length === 2, null, { timeout: 5000 })
+        assert.deepEqual(await page.evaluate(() => player.readTextSubtitles(1, 8400, 350, 350).map(cue => cue.cue.id)), ['East', 'West'])
+        assert.deepEqual(await page.evaluate(() => player.readTextSubtitles(1, 8400)), [])
         await page.evaluate(async id => {
           await player.selectSubtitle(id)
           player.delegateAss(true)

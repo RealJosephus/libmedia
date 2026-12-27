@@ -1596,7 +1596,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       })
       render.setDemuxTask(taskId)
       render.setDelay(static_cast<int64>(slot.delay))
-      const position = (this.seekedTimestamp >= 0n ? this.seekedTimestamp : this.currentTime) - render.getDelay()
+      const position = (this.seekedTimestamp >= 0n ? this.seekedTimestamp : this.currentTime) - render.getDelay() - render.getPreroll()
       const port = render.getDemuxerPort(taskId)
       await AVPlayer.DemuxerThread.connectStreamTask.transfer(port).invoke(taskId, stream.index, port, position)
       connected = true
@@ -1628,7 +1628,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     const offsets: [number, number][] = []
     for (const slot of this.subtitleSlots) {
       if (slot.render && slot.source.kind === 'embedded' && slot.source.taskId === this.taskId) {
-        offsets.push([slot.source.stream.index, slot.delay])
+        offsets.push([slot.source.stream.index, slot.delay + Number(slot.render.getPreroll())])
       }
     }
     await AVPlayer.DemuxerThread.setSubtitleDelays(this.taskId, offsets)
@@ -1637,7 +1637,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private async seekIndependentSubtitles(time: bigint) {
     await Promise.all(this.subtitleSlots.map(async ({ render, source }) => {
       if (!render || source.kind === 'embedded') return
-      await this.positionSubtitle(source, time - render.getDelay()).catch(() => {
+      await this.positionSubtitle(source, time - render.getDelay() - render.getPreroll()).catch(() => {
         logger.warn('Failed to seek a subtitle stream')
       })
     }))
@@ -3443,8 +3443,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   /** Events use unshifted milliseconds. Apply the track delay only when choosing the visible window. */
-  public readTextSubtitles(slot: SubtitleSlot = 0, mediaTimeMs = Number(this.currentTime), lookaheadMs = 0) {
-    return this.subtitleSlots[slot].render?.readTextSubtitles(mediaTimeMs, lookaheadMs) ?? emptyTextSubtitles
+  public readTextSubtitles(slot: SubtitleSlot = 0, mediaTimeMs = Number(this.currentTime), lookaheadMs = 0, historyMs = 0) {
+    return this.subtitleSlots[slot].render?.readTextSubtitles(mediaTimeMs, lookaheadMs, historyMs) ?? emptyTextSubtitles
   }
 
   public delegateText(enabled: boolean, slot: SubtitleSlot = 0) {
@@ -3921,7 +3921,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         if (render !== slot.render || slot.delay !== delay) return
         await render.beforeSeek()
         try {
-          await this.positionSubtitle(slot.source, this.currentTime - render.getDelay())
+          await this.positionSubtitle(slot.source, this.currentTime - render.getDelay() - render.getPreroll())
         }
         finally {
           render.start()
