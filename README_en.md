@@ -4,6 +4,12 @@ English | [中文](README.md) | [Document](https://zhaohappy.github.io/libmedia/
 
 ![](https://img.shields.io/badge/language-typescript-blue.svg) [![](https://img.shields.io/badge/base-cheap-green.svg)](https://github.com/zhaohappy/cheap) ![](https://img.shields.io/badge/feature-thread-red.svg) ![license](https://img.shields.io/github/license/zhaohappy/libmedia) [![npm](https://img.shields.io/npm/v/@libmedia/avutil.svg?style=flat)](https://www.npmjs.com/settings/libmedia/packages)
 
+### MediaManager fork
+
+Rebuild the decoders from source for VC-1, MP2 and TrueHD/MLP. Older archives may lack these decoders. PGS can be decoded in the player or delegated to the host.
+
+Upstream review is manual. Run `npm run check-upstream` or start **Upstream review** in Actions. See [the update procedure](UPSTREAM.md).
+
 ### Introduction
  
 libmedia is a utility library for processing multimedia content—such as audio, video, and subtitles—on the web platform.
@@ -78,6 +84,7 @@ Check out the [build configuration examples](https://github.com/zhaohappy/libmed
 | srt      | ✅       | ❌        |
 | ass      | ✅       | ❌        |
 | ssa      | ✅       | ❌        |
+| pgs sup  | ✅       | ❌        |
 | ttml     | ✅       | ❌        |
 | avif     | ✅       | ❌        |
 | heif     | ✅       | ❌        |
@@ -134,7 +141,7 @@ The 64 version uses the 64-bit WebAssembly instruction set (wasm64) and includes
 | theora      | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | h261        | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | h263        | ✅         | ✅          | ✅          | ✅            | ❌                 |
-| wmv         | ✅         | ✅          | ✅          | ✅            | ❌                 |
+| wmv1/2/3 vc1| ✅         | ✅          | ✅          | ✅            | ❌                 |
 | mjpeg       | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | rv10        | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | rv20        | ✅         | ✅          | ✅          | ✅            | ❌                 |
@@ -143,6 +150,7 @@ The 64 version uses the 64-bit WebAssembly instruction set (wasm64) and includes
 | msmpeg4     | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | aac         | ✅         | ✅          | ✅          | ✅            | ✅                 |
 | mp3         | ✅         | ✅          | ✅          | ✅            | ✅                 |
+| mp2         | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | opus        | ✅         | ✅          | ✅          | ✅            | ✅                 |
 | flac        | ✅         | ✅          | ✅          | ✅            | ✅                 |
 | speex       | ✅         | ✅          | ✅          | ✅            | ❌                 |
@@ -150,6 +158,7 @@ The 64 version uses the 64-bit WebAssembly instruction set (wasm64) and includes
 | ac3         | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | eac3        | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | dts         | ✅         | ✅          | ✅          | ✅            | ❌                 |
+| TrueHD/MLP  | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | wma         | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | cook        | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | sipr        | ✅         | ✅          | ✅          | ✅            | ❌                 |

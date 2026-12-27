@@ -3,6 +3,8 @@
   "version": "0.0.1",
   "description": "Web 平台音视频媒体处理库",
   "scripts": {
+    "check-upstream": "node scripts/check-upstream.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "build-cheap-polyfill": "cross-env NODE_ENV=production tsx ./node_modules/webpack/bin/webpack.js --progress --env polyfill=1 release=1",
     "build-webassembly-runner": "cross-env NODE_ENV=production tsx ./node_modules/webpack/bin/webpack.js --progress --env webassembly_runner=1 release=1",
     "build-pcm-worklet-processor": "cross-env NODE_ENV=production tsx ./node_modules/webpack/bin/webpack.js --progress --env pcm_worklet_processor=1 release=1",

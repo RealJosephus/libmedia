@@ -5,6 +5,12 @@ libmedia
 
 ![](https://img.shields.io/badge/language-typescript-blue.svg) [![](https://img.shields.io/badge/base-cheap-green.svg)](https://github.com/zhaohappy/cheap) ![](https://img.shields.io/badge/feature-thread-red.svg) ![license](https://img.shields.io/github/license/zhaohappy/libmedia) [![npm](https://img.shields.io/npm/v/@libmedia/avutil.svg?style=flat)](https://www.npmjs.com/settings/libmedia/packages)
 
+### MediaManager 定制版
+
+本分支从源码构建。使用新增的 VC-1、MP2 和 TrueHD/MLP 时请用本版构建脚本生成解码器。旧的归档包可能缺少这些解码器。PGS 可以交给宿主处理，也可以由播放器直接解码。
+
+上游更新由维护者手动发起。运行 `npm run check-upstream` 或在 Actions 里手动运行 **Upstream review**，查看与上次评审的差异。详见[手动同步说明](UPSTREAM.md)。
+
 ### 介绍
  
 libmedia 是一个用于在 Web 平台上处理多媒体内容（如音频、视频、字幕）的工具库。
@@ -79,6 +85,7 @@ libmedia 支持多线程，但需要页面可以使用 SharedArrayBuffer，你�
 | srt      | ✅       | ❌        |
 | ass      | ✅       | ❌        |
 | ssa      | ✅       | ❌        |
+| pgs sup  | ✅       | ❌        |
 | ttml     | ✅       | ❌        |
 | avif     | ✅       | ❌        |
 | heif     | ✅       | ❌        |
@@ -127,7 +134,7 @@ libmedia 支持多线程，但需要页面可以使用 SharedArrayBuffer，你�
 | theora      | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | h261        | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | h263        | ✅         | ✅          | ✅          | ✅            | ❌                 |
-| wmv         | ✅         | ✅          | ✅          | ✅            | ❌                 |
+| wmv1/2/3 vc1| ✅         | ✅          | ✅          | ✅            | ❌                 |
 | mjpeg       | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | rv10        | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | rv20        | ✅         | ✅          | ✅          | ✅            | ❌                 |
@@ -136,6 +143,7 @@ libmedia 支持多线程，但需要页面可以使用 SharedArrayBuffer，你�
 | msmpeg4     | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | aac         | ✅         | ✅          | ✅          | ✅            | ✅                 |
 | mp3         | ✅         | ✅          | ✅          | ✅            | ✅                 |
+| mp2         | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | opus        | ✅         | ✅          | ✅          | ✅            | ✅                 |
 | flac        | ✅         | ✅          | ✅          | ✅            | ✅                 |
 | speex       | ✅         | ✅          | ✅          | ✅            | ❌                 |
@@ -143,6 +151,7 @@ libmedia 支持多线程，但需要页面可以使用 SharedArrayBuffer，你�
 | ac3         | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | eac3        | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | dts         | ✅         | ✅          | ✅          | ✅            | ❌                 |
+| TrueHD/MLP  | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | wma         | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | cook        | ✅         | ✅          | ✅          | ✅            | ❌                 |
 | sipr        | ✅         | ✅          | ✅          | ✅            | ❌                 |

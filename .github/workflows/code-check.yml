@@ -1,0 +1,32 @@
+name: Engine code checks
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
+        with:
+          version: 10.34.9
+      - name: Install locked dependencies for the vendored sources
+        run: |
+          npm ci --legacy-peer-deps --ignore-scripts
+          npm ci --prefix packages/common --ignore-scripts
+          pnpm --dir packages/cheap --ignore-workspace install --frozen-lockfile --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run eslint-check

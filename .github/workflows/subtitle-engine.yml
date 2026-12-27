@@ -5,7 +5,12 @@ on:
     branches: [master]
     paths:
       - '.github/workflows/subtitle-engine.yml'
+      - 'scripts/build-pgs.mjs'
       - 'packages/av*/src/**'
+      - 'packages/audioresample/src/**'
+      - 'build/build-decoder.sh'
+      - 'build/build-ffmpeg-decoder.sh'
+      - 'build/build-wasm-all.sh'
       - 'test/**'
   workflow_dispatch:
 
@@ -27,8 +32,8 @@ jobs:
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           version: 10.34.9
-      - name: Check packet windows, subtitle timing and cancellation
-        run: node --test test/*subtitle*.test.mjs test/ass-dialogue-buffer.test.mjs test/matroska-ass.test.mjs test/webvtt-block.test.mjs test/prefetch-budget.test.mjs test/hls-segment.test.mjs
+      - name: Check the player, demuxers, codec build plan and subtitle timelines
+        run: node --test test/*.test.mjs
       - name: Build the release player
         run: |
           npm ci --ignore-scripts --legacy-peer-deps
@@ -40,4 +45,4 @@ jobs:
           sudo apt-get install -y ffmpeg mkvtoolnix
           npm install --prefix .browser --ignore-scripts --no-save playwright@1.64.0
           .browser/node_modules/.bin/playwright install --with-deps chromium
-          node --test test/browser/dual-captions.mjs
+          node --test --test-concurrency=1 test/browser/dual-captions.mjs test/browser/pgs-subtitle.mjs test/browser/avi-audio.mjs

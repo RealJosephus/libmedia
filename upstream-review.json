@@ -1,0 +1,123 @@
+{
+  "previous": "f000dd7bee9d78988628a3727ec62c73886b2916",
+  "reviewed": "bde351d13b36a7bb52587d87667ffc03d1774061",
+  "decisions": [
+    {
+      "outcome": "adapted",
+      "reason": "Restore player state on failed seeks, preserve frame backpressure and align media clocks at high rates.",
+      "commits": [
+        "ab276f4dc289c5428e4d60d4cbc794624b9a0405",
+        "88477b62990b5ce05e5610fc6e4defcd8f3250ee"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Drain retiring renderers, preserve output statistics and sample high-depth planes without row padding.",
+      "commits": [
+        "334fa4aecb7f19e558ff9bdd86761c4a31c38270",
+        "c46c22e0f1502609e2e232fd18651a99e69d76b6",
+        "cad0fd09714a396f197fa58bc9a11abee46ed715"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Take ISO tags and VC-1 support into the fork build. Keep static HDR boxes and build the decoder from source.",
+      "commits": [
+        "1d999e7755d5d1466a05c759275fd5ceaedfc5c2",
+        "0399d458f73e719572e8b4ebf13b3c880bbbd3e6",
+        "21074efbdb8bbf27f1c55f8558d6b105b963a949"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Use the existing lossless audio family, port MLP probing, MP2 dispatch and WebCodecs frame fixes without importing archives.",
+      "commits": [
+        "22b65fd4f8e97388d2b329f2730e3beeb36b16c9",
+        "d4e1653ae871f659faf3afb41c2d19afe0a55695",
+        "9056766de73137a6da4c49f5e993bb4325200bcb",
+        "6ca378d5f10eee1e006078a82f51fd28d060f728",
+        "4f67c7236a575f9a45358217a313a6c24b8aa913",
+        "43d0fbf57da0852a289bf740f1b59fedc8d92a34"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Integrate interleaved AVI seeks and split audio frames while retaining both XSUB streams.",
+      "commits": [
+        "8fba2b82c25d5798b87f586ca6eaff35f321d730",
+        "ccffaedf799a86e0a7b07cef55dd989417d74939",
+        "bb95a2416999143f81253f77eb7b3c96533d88ab",
+        "92f74ee088adf77ec9504dadab20604fad84ab7a",
+        "ccaf4932e7a4f589c0becc10f2fd177a264994a1",
+        "dbbaab0941a4354f42a5ab434bc9995f3271f5a6",
+        "b8dd02125b51498cb639cbc534468c494121e491",
+        "ba44a597e9d79a08df7282431bb71fddcae6cbd7",
+        "572dbda92adc53101a6e386afd6b7279bb40935e",
+        "88a5eb9279798727452b9710fd7abee29855783e"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Preserve picture timing across PES packets and accept complete short transport streams at EOF.",
+      "commits": [
+        "e15ecbf2ac036ae374f7142e17c554cae8ec070b",
+        "94dd8634e617f7b6fd25735ad7dcf4e24c23bd0c"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Keep variable-length PCM delivery and wake seeks while outputting silence.",
+      "commits": [
+        "a595939064ed0038d368009dd0a12fcba3d3ef14"
+      ]
+    },
+    {
+      "outcome": "equivalent",
+      "reason": "Resampler.process already invalidates maxnbSamples when the channel count or format changes.",
+      "commits": [
+        "54b29283953a5823f60dd741218a0a6cedb57575"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Reuse bounded Matroska decompression and keep a single zlib implementation.",
+      "commits": [
+        "a334e1df773c306bfc0ffbec13f7d3d06de286f0"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Port SUP demuxing, PGS fallback, indexing and documentation without replacing independent delegated bitmap decoders or epoch recovery.",
+      "commits": [
+        "bab624f04c8fccccf67b8f9146d3bfc1c351059a",
+        "a762581d0d0570f28f4171e85d3093d3b09d86dc",
+        "41d8ebf5d69e60d5e1b6a24fb7acbb12db0cdc51",
+        "2152f2b6dbc0aa0f643142be7b4bcd0e9cc405c0",
+        "cd2a2b6ad3b4943a7acd21ea690567b94b6d3c36",
+        "db6c4f3fca07b38222da6450f1075ac614dcceb0"
+      ]
+    },
+    {
+      "outcome": "adapted",
+      "reason": "Keep the Pages deployment and pinned toolchain. Validate the fork with its own vendored dependencies, build and media fixtures.",
+      "commits": [
+        "e8dfe63979d32bcce8f72d08e81f5f613a1e19cd"
+      ]
+    },
+    {
+      "outcome": "merge",
+      "reason": "These upstream merges had no additional conflict resolution. Their source changes are covered separately.",
+      "commits": [
+        "18a2f6cedf3c1d549d466ee8afb99d199d046aef",
+        "599eb7f7e69d4c997f4b0c7898c0f20004bcf1da",
+        "be8bb1989fca4c7e6b46807632ee2d9542b8714d",
+        "24f8c2919b90c4e8d435bf98ad6117cd9ef21d43",
+        "0469f914ccf46edec6057964adf69036854363d8",
+        "945fc4b632098af6fe288590e8eb906dda834656",
+        "c3e9f01c8a801856c5fd3c2cd874a384e955bff3",
+        "7aca0348c15d6b17d8b667b81fb80f8950c61784",
+        "bde351d13b36a7bb52587d87667ffc03d1774061"
+      ]
+    }
+  ]
+}
