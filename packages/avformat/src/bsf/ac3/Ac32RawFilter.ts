@@ -139,7 +139,7 @@ export default class Ac32RawFilter extends AVBSFilter {
 
       const duration = avRescaleQ(
         BigInt(info.numBlocks * 256),
-        { num: 1, den: info.sampleRate },
+        { num: 1, den: static_cast<int32>(info.sampleRate) },
         this.inTimeBase
       )
 
