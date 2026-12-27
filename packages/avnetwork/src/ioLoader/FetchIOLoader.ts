@@ -535,20 +535,26 @@ export default class FetchIOLoader extends IOLoader {
     if (!this.supportRange) {
       return errorType.OPERATE_NOT_SUPPORT
     }
-    if (this.eofIndex >= 0 && Number(pos) > this.eofIndex) {
+    const offset = Number(pos)
+    if (!Number.isSafeInteger(offset) || offset < 0 || (this.eofIndex >= 0 && offset > this.eofIndex + 1)) {
       return errorType.INVALID_PARAMETERS
     }
 
     await this.abort()
     this.aborted = false
-    this.receivedLength = Number(pos) - this.range.from
-    this.startBytes = Number(pos)
+    this.receivedLength = offset - this.range.from
+    this.startBytes = offset
     this.retryCount = 0
     if (!this.options.disableSegment) {
       this.endBytes = Math.min(this.startBytes + this.options.preload - 1, this.eofIndex)
     }
     this.buffers.length = 0
-    if (this.status === IOLoaderStatus.COMPLETE || this.status === IOLoaderStatus.ERROR) {
+    // A demuxer can restore the cursor just past the last byte after a
+    // temporary index read. There is no HTTP range to fetch at that cursor.
+    if (this.eofIndex >= 0 && offset === this.eofIndex + 1) {
+      this.status = IOLoaderStatus.COMPLETE
+    }
+    else if (this.status === IOLoaderStatus.COMPLETE || this.status === IOLoaderStatus.ERROR) {
       this.status = IOLoaderStatus.BUFFERING
     }
 

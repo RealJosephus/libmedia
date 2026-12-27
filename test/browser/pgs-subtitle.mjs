@@ -159,6 +159,48 @@ async function expectPixels(page, expected) {
   }, expected)
 }
 
+test('HTTP subtitle readers restore EOF without a range request and can seek back to the last byte', async t => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.goto(origin)
+  const source = track(80)
+  const ranges = []
+  const record = request => {
+    if (request.method === 'GET' && request.url === '/side.sup') ranges.push(request.headers.range)
+  }
+  server.on('request', record)
+  t.after(() => server.off('request', record))
+  for (const range of [undefined, { from: 5, to: 24 }]) {
+    const last = range?.to ?? source.length - 1
+    const handle = await page.evaluateHandle(async range => {
+      const reader = new AVPlayer.IOLoader.FetchIOLoader({ retryCount: 0 })
+      if (await reader.open({ url: location.origin + '/side.sup' }, range)) throw Error('Open failed')
+      if (await reader.read(new Uint8Array(1)) !== 1) throw Error('Missing initial byte')
+      return reader
+    }, range)
+    ranges.length = 0
+    const result = await handle.evaluate(async (reader, last) => {
+      const byte = new Uint8Array(1)
+      try {
+        const end = await reader.seek(BigInt(last + 1))
+        const first = await reader.read(byte)
+        const past = await reader.seek(BigInt(last + 2))
+        const second = await reader.read(byte)
+        const back = await reader.seek(BigInt(last))
+        const read = await reader.read(byte)
+        return { end, first, past, second, back, read, value: byte[0], done: await reader.read(byte) }
+      }
+      finally {
+        await reader.stop()
+      }
+    }, last)
+    await handle.dispose()
+    const eof = -(1 << 20) // IOError.END
+    assert.deepEqual(result, { end: 0, first: eof, past: -10, second: eof, back: 0, read: 1, value: source[last], done: eof })
+    assert.deepEqual(ranges, ['bytes=' + last + '-' + last])
+  }
+})
+
 test('the built-in PGS canvases follow compressed media, external SUP, independent delay, seek, clear and slot release',
   { timeout: 90000 }, async t => {
     const page = await start(t)
