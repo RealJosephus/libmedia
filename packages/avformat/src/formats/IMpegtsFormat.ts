@@ -656,6 +656,7 @@ export default class IMpegtsFormat extends IFormat {
     let pos: int64 = NOPTS_VALUE_BIGINT
 
     const analyzeCount = 5
+    let count = 0
 
     while (true) {
       try {
@@ -674,8 +675,14 @@ export default class IMpegtsFormat extends IFormat {
           else {
             pos = formatContext.ioReader.getPos() - 1n
           }
-          let count = 0
-          let now = formatContext.ioReader.getPos()
+          // A short final segment can have fewer than five packets. Require
+          // one complete candidate before accepting EOF as a sync boundary.
+          count = 0
+          if (pos < 0n) continue
+          const prefix = this.context.tsPacketSize === mpegts.TS_DVHS_PACKET_SIZE ? 4 : 0
+          await formatContext.ioReader.peekBuffer(this.context.tsPacketSize - prefix - 1)
+          count = 1
+          const now = formatContext.ioReader.getPos()
           while (count <= analyzeCount) {
             await formatContext.ioReader.skip(this.context.tsPacketSize - 1)
 
@@ -696,6 +703,7 @@ export default class IMpegtsFormat extends IFormat {
           }
           if (count < analyzeCount) {
             pos = NOPTS_VALUE_BIGINT
+            count = 0
             await formatContext.ioReader.seek(now)
             continue
           }
@@ -705,7 +713,9 @@ export default class IMpegtsFormat extends IFormat {
         }
       }
       catch (error) {
-        pos = NOPTS_VALUE_BIGINT
+        if (formatContext.ioReader.error !== IOError.END || count === 0) {
+          pos = NOPTS_VALUE_BIGINT
+        }
         break
       }
     }

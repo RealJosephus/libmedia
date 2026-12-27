@@ -43,3 +43,5 @@ export const enum MpegpsStartCode {
   PRIVATE_STREAM_2 = 0x1bf,
   PROGRAM_STREAM_MAP = 0x1bc
 }
+
+export { getPictureTimestamps } from './pictureTimestamps'
