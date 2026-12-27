@@ -227,8 +227,8 @@ export default class DashIOLoader extends IOLoader {
         ...params,
         signal: this.signal?.signal
       })
-      this.signal = null
       const text = await res.text()
+      this.signal = null
       this.mediaPlayList = dashParser(text, this.info.url)
       this.minBuffer = this.mediaPlayList.minBufferTime
 
@@ -467,6 +467,7 @@ export default class DashIOLoader extends IOLoader {
     this.aborted = false
 
     await this.fetchMediaPlayList()
+    if (this.aborted || !this.mediaPlayList) return IOError.ABORT
     this.subtitleOrigin = this.mediaPlayList.mediaList.subtitle.map(({ id, lang, mimeType, codecs }) => ({ id, lang, mimeType, codecs }))
 
     return 0

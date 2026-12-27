@@ -21,6 +21,9 @@ export default class SubtitleSegmentIndex {
       this.segments.push({ from: this.offset, info: { ...info } })
     }
     this.offset += BigInt(length)
+    // Non-text renditions can consume packets without looking up their
+    // segment clock. Retain the reader's lookahead but never a whole live session.
+    while (this.segments.length > 2 && this.segments[1].from + 2n * 1024n * 1024n < this.offset) this.segments.shift()
   }
 
   at(position: bigint) {

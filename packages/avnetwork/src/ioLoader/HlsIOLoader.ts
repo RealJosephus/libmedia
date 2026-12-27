@@ -258,10 +258,20 @@ class MediaLoader {
       this.currentKey = this.keyMap.get(keyUrl)
     }
     else {
-      const response = await fetch(keyUrl, getFetchParams(this.info))
-      if (!response.ok) throw new Error(`HLS key returned HTTP ${response.status}`)
-      this.currentKey = await response.arrayBuffer()
-      this.keyMap.set(keyUrl, this.currentKey)
+      const controller = new AbortController()
+      this.signal = controller
+      try {
+        const response = await fetch(keyUrl, { ...getFetchParams(this.info), signal: controller.signal })
+        if (!response.ok) {
+          await response.body?.cancel()
+          throw new Error(`HLS key returned HTTP ${response.status}`)
+        }
+        this.currentKey = await response.arrayBuffer()
+        this.keyMap.set(keyUrl, this.currentKey)
+      }
+      finally {
+        if (this.signal === controller) this.signal = null
+      }
     }
 
     this.currentIV = segmentIV(key.iv, sequence)
@@ -300,7 +310,7 @@ class MediaLoader {
   }
 
   public async read(buffer: Uint8ArrayInterface): Promise<number> {
-
+    if (this.aborted) return IOError.END
     if (this.pendingBuffer) {
       let len = this.pendingBuffer.length
       buffer.set(this.pendingBuffer)
@@ -366,8 +376,10 @@ class MediaLoader {
       throw new Error('An encrypted HLS initialization section requires an explicit IV')
     }
     await this.checkNeedDecrypt(resource.key, resource.uri, segment.mediaSequenceExact)
+    if (this.aborted) return IOError.END
     this.loader = new FetchIOLoader({ ...this.options, disableSegment: true })
     await this.loader.open({ ...this.info, url }, range)
+    if (this.aborted) return IOError.END
     this.loadedInit = init
     if (!this.isInitLoader) {
       this.currentSegment = segment

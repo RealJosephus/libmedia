@@ -6,11 +6,13 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { after, before, test } from 'node:test'
+import { setTimeout as timeout } from 'node:timers/promises'
 import { chromium } from '../../.browser/node_modules/playwright/index.mjs'
 import withXsub from './avi-xsub.mjs'
 
 let root, server, origin, browser
 const reads = []
+const stalled = new Map()
 
 async function prepare() {
   const write = (name, data) => writeFile(join(root, name), data)
@@ -64,6 +66,8 @@ async function prepare() {
   ].join('\n'))
   const hls = await readFile(join(root, 'movie.m3u8'), 'utf8')
   await write('partial.m3u8', hls.replace('URI="en.m3u8"', 'URI="missing.m3u8"'))
+  await write('abort.m3u8', hls.replace('#EXT-X-STREAM-INF:',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="German",LANGUAGE="de",DEFAULT=NO,URI="stalled.m3u8"\n#EXT-X-STREAM-INF:'))
   await write('restart.m3u8', hls.replace('URI="en.m3u8"', 'URI="restart-en.m3u8"'))
   const reset = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:3', '#EXT-X-MEDIA-SEQUENCE:0']
   for (let i = 0; i < 6; i++) {
@@ -88,6 +92,9 @@ async function prepare() {
     + '" bandwidth="200"><SegmentTemplate startNumber="1" timescale="1" duration="3" media="' + lang
     + '-$Number$.vtt"/></Representation></AdaptationSet>').join('\n')
   await write('movie.mpd', manifest.replace('</Period>', text + '</Period>'))
+  await write('abort.mpd', manifest.replace('</Period>', text
+    + '<AdaptationSet contentType="text" mimeType="text/vtt" lang="de"><Representation id="7" bandwidth="200">'
+    + '<BaseURL>stalled.vtt</BaseURL></Representation></AdaptationSet></Period>'))
   const periods = [0, 1].map(n =>
     '<Period id="' + n + '" start="PT' + n * 9 + 'S" duration="PT9S">'
     + '<AdaptationSet contentType="video" mimeType="video/mp4"><Representation id="0" codecs="avc1.42C01E" width="320" height="180" bandwidth="200000">'
@@ -111,6 +118,15 @@ before(async () => {
     if (!name) {
       res.setHeader('Content-Type', 'text/html')
       res.end('<div id="surface" style="position:relative;width:320px;height:180px"></div><script src="/dist/avplayer/avplayer.js"></script>')
+      return
+    }
+    const stall = stalled.get(name)
+    if (stall) {
+      stall.count++
+      req.socket.once('close', () => stall.closed.resolve())
+      res.writeHead(200, { 'Content-Length': 1024, 'Cache-Control': 'no-store',
+        'Content-Type': name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'text/vtt' })
+      res.write(name.endsWith('.m3u8') ? '#EXTM3U' : 'WEB', () => stall.started.resolve())
       return
     }
     const base = name.startsWith('dist/') ? process.cwd() : root
@@ -197,6 +213,65 @@ test('missing default HLS captions leave the video and the selected second rendi
     assert.deepEqual(await page.evaluate(() => player.readTextSubtitles().map(cue => cue.text)), ['fr 0'])
     await page.evaluate(() => player.destroy())
   })
+
+for (const [file, blocked] of [['abort.m3u8', 'stalled.m3u8'], ['abort.mpd', 'stalled.vtt']]) {
+  test(file + ' cancels a partial response at the socket without affecting either committed rendition',
+    { timeout: 75000 }, async t => {
+      const page = await browser.newPage()
+      t.after(() => { stalled.delete(blocked); return page.close() })
+      const bounded = (promise, stage) => Promise.race([promise, timeout(7000, undefined, { ref: false }).then(() => {
+        throw Error('Timed out waiting for ' + stage)
+      })])
+      page.on('pageerror', error => t.diagnostic(error.stack))
+      await page.goto(origin)
+      await page.evaluate(async file => {
+        const player = window.player = new AVPlayer({
+          container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist', checkUseMSE: () => true
+        })
+        await player.load(location.origin + '/' + file, { isLive: false, ioLoaderOptions: { retryCount: 0 } })
+        const ids = window.ids = player.getSubtitleStreams().map(track => track.id)
+        await player.play({ video: true, audio: false, subtitle: true, preferMSE: true, subtitleStreamId: ids[0],
+          secondarySubtitleStreamId: ids[1] })
+        player.delegateText(true)
+        player.delegateText(true, 1)
+      }, file)
+      await page.waitForFunction(() => Number(player.currentTime) > 100 && player.readTextSubtitles(1).length)
+      await page.evaluate(() => player.pause())
+      for (const action of ['signal', 'replace', 'disable']) {
+        const stall = { started: Promise.withResolvers(), closed: Promise.withResolvers(), count: 0 }
+        stalled.set(blocked, stall)
+        assert.equal(await page.evaluate(async () => {
+          const controller = new AbortController()
+          controller.abort()
+          return player.selectSubtitle(ids[2], 1, controller.signal).then(() => 'accepted', error => error.name)
+        }), 'AbortError')
+        await page.evaluate(() => {
+          window.owner = new AbortController()
+          window.pending = player.selectSubtitle(ids[2], 1, owner.signal).then(() => 'accepted', error => error.name)
+        })
+        await bounded(stall.started.promise, 'the first response bytes')
+        await bounded(page.evaluate(async action => {
+          if (action === 'signal') owner.abort()
+          else if (action === 'replace') await player.selectSubtitle(ids[1], 1)
+          else await player.setSubtitleEnable(false, 1)
+        }, action), action)
+        await bounded(stall.closed.promise, 'HTTP socket closure')
+        assert.equal(await page.evaluate(() => pending), 'AbortError')
+        assert.equal(stall.count, 1)
+        assert.equal(await page.evaluate(() => player.isSubtitleEnabled(1)), action !== 'disable')
+        assert.equal(await page.evaluate(() => player.getSelectedSubtitleStreamId(1) === ids[1]), true)
+      }
+      await page.evaluate(async () => {
+        const late = new AbortController()
+        await player.selectSubtitle(ids[1], 1, late.signal)
+        late.abort()
+        player.delegateText(true, 1)
+        await player.seek(10400n)
+      })
+      await page.waitForFunction(() => ['en 3', 'fr 3'].every((name, lane) => player.readTextSubtitles(lane).some(cue => cue.text === name)))
+      await page.evaluate(() => player.destroy())
+    })
+}
 
 test('AVI DXSB and DXSA use packet clocks through independent seeks and reopening the disabled stream',
   { timeout: 75000 }, async t => {
