@@ -31,6 +31,7 @@ import { opus } from '@libmedia/avutil/internal'
 import {
   AVCodecID,
   AVMediaType,
+  AVStreamMetadataKey,
   type AVStream,
   avMalloc,
   AVCodecParameterFlags,
@@ -117,6 +118,21 @@ export default function initStream(formatContext: AVIFormatContext, pid: PID, st
       }
 
       switch (descriptor.tag) {
+        case 0x59: {
+          // A DVB subtitle descriptor contains a language, a type, then
+          // the composition and ancillary page ids, in network byte order.
+          const payload = descriptor.buffer
+          if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE
+            && !stream.codecpar.extradataSize && payload?.length >= 8 && payload.length % 8 === 0) {
+            stream.metadata[AVStreamMetadataKey.LANGUAGE] = String.fromCharCode(payload[0], payload[1], payload[2])
+            const pages = new Uint8Array(payload.length / 2)
+            for (let at = 0; at < payload.length; at += 8) pages.set(payload.subarray(at + 4, at + 8), at / 2)
+            stream.codecpar.extradata = avMalloc(pages.length)
+            memcpyFromUint8Array(stream.codecpar.extradata, pages.length, pages)
+            stream.codecpar.extradataSize = pages.length
+          }
+          break
+        }
         // REGISTRATION_DESCRIPTOR
         case TSDescriptor.REGISTRATION: {
           if (descriptor.buffer?.length >= 4) {

@@ -395,6 +395,21 @@ export default class IOPipeline extends Pipeline {
     }
   }
 
+  public async openSubtitleChannel(taskId: string, key: string, index: number, language?: string, title?: string) {
+    const task = this.tasks.get(taskId)
+    if (task?.type === IOType.HLS || task?.type === IOType.DASH) {
+      return (task.ioLoader as HlsIOLoader | DashIOLoader).openSubtitleChannel(key, index, language, title)
+    }
+    return false
+  }
+
+  public async closeSubtitleChannel(taskId: string, key: string) {
+    const task = this.tasks.get(taskId)
+    if (task?.type === IOType.HLS || task?.type === IOType.DASH) {
+      await (task.ioLoader as HlsIOLoader | DashIOLoader).closeSubtitleChannel(key)
+    }
+  }
+
   public async selectSubtitle(taskId: string, index: number) {
     const task = this.tasks.get(taskId)
     if (task) {

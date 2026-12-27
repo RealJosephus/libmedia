@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { extname, join, resolve, sep } from 'node:path'
+import { after, before, test } from 'node:test'
+import { chromium } from '../../.browser/node_modules/playwright/index.mjs'
+
+let root, server, origin, browser
+const reads = []
+
+async function prepare() {
+  const write = (name, data) => writeFile(join(root, name), data)
+  const ffmpeg = args => execFileSync('ffmpeg', ['-loglevel', 'error', '-nostdin', ...args], { cwd: root })
+  const stamp = time => '00:00:' + String(time).padStart(2, '0') + '.000'
+  for (const language of ['en', 'fr']) {
+    const playlist = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:3', '#EXT-X-MEDIA-SEQUENCE:0']
+    const cues = []
+    for (let i = 0; i < 6; i++) {
+      const file = language + '-' + (i + 1) + '.vtt'
+      playlist.push('#EXTINF:3,', file)
+      const cue = stamp(3 * i) + ' --> ' + stamp(3 * (i + 1)) + '\n' + language + ' ' + i
+      await write(file, 'WEBVTT\n\n' + cue + '\n\n')
+      cues.push((i + 1) + '\n' + cue.replaceAll('.', ','))
+    }
+    await write(language + '.srt', cues.join('\n\n') + '\n\n')
+    await write(language + '.m3u8', [...playlist, '#EXT-X-ENDLIST', ''].join('\n'))
+  }
+  await write('side.vtt', 'WEBVTT\n\n00:00:00.000 --> 00:00:17.900\nSide caption\n\n')
+  await write('styled.ass', [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 320', 'PlayResY: 180', '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Default,Arial,14,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,0,0,10,1',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:00.00,0:00:17.90,Default,,0,0,0,,Styled line', ''
+  ].join('\n'))
+  ffmpeg(['-f', 'lavfi', '-i', 'color=black:s=320x180:r=12:d=18', '-i', 'en.srt', '-i', 'fr.srt', '-i', 'styled.ass',
+    '-map', '0:v', '-map', '1:s', '-map', '2:s', '-map', '3:s', '-c:v', 'libx264', '-g', '12', '-profile:v', 'baseline',
+    '-c:s', 'copy', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra',
+    '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
+  ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-f', 'hls', '-hls_segment_type', 'fmp4',
+    '-hls_playlist_type', 'vod', '-hls_time', '3', 'video.m3u8'])
+  await write('movie.m3u8', [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="en.m3u8"',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="French",LANGUAGE="fr",DEFAULT=NO,AUTOSELECT=YES,URI="fr.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=320x180,CODECS="avc1.42C01E",SUBTITLES="subs"', 'video.m3u8', ''
+  ].join('\n'))
+  ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-f', 'dash', '-seg_duration', '3', 'video.mpd'])
+  const manifest = await readFile(join(root, 'video.mpd'), 'utf8')
+  const text = ['en', 'fr'].map((lang, i) =>
+    '<AdaptationSet contentType="text" mimeType="text/vtt" lang="' + lang + '"><Representation id="' + (i + 5)
+    + '" bandwidth="200"><SegmentTemplate startNumber="1" timescale="1" duration="3" media="' + lang
+    + '-$Number$.vtt"/></Representation></AdaptationSet>').join('\n')
+  await write('movie.mpd', manifest.replace('</Period>', text + '</Period>'))
+}
+
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), 'subtitle-engine-'))
+  await prepare()
+  server = createServer(async (req, res) => {
+    const name = new URL(req.url, 'http://localhost').pathname.slice(1)
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
+    if (!name) {
+      res.setHeader('Content-Type', 'text/html')
+      res.end('<div id="surface" style="position:relative;width:320px;height:180px"></div><script src="/dist/avplayer/avplayer.js"></script>')
+      return
+    }
+    const base = name.startsWith('dist/') ? process.cwd() : root
+    const path = resolve(base, name)
+    if (!path.startsWith(base + sep)) return res.writeHead(403).end()
+    try {
+      const data = await readFile(path)
+      reads.push(name)
+      const type = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.m3u8': 'application/vnd.apple.mpegurl',
+        '.mpd': 'application/dash+xml', '.vtt': 'text/vtt' }[extname(name)] || 'application/octet-stream'
+      res.setHeader('Content-Type', type)
+      res.setHeader('Accept-Ranges', 'bytes')
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '')
+      if (!range) return res.end(data)
+      const start = Number(range[1]), end = Math.min(Number(range[2] || data.length - 1), data.length - 1)
+      if (start > end) return res.writeHead(416, { 'Content-Range': 'bytes */' + data.length }).end()
+      res.writeHead(206, { 'Content-Range': 'bytes ' + start + '-' + end + '/' + data.length, 'Content-Length': end + 1 - start })
+      res.end(data.subarray(start, end + 1))
+    }
+    catch {
+      res.writeHead(404).end()
+    }
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  origin = 'http://127.0.0.1:' + server.address().port
+  browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader'] })
+})
+
+after(async () => {
+  await browser?.close()
+  server?.close()
+  if (root) await rm(root, { recursive: true, force: true })
+})
+
+for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3u8', true], ['movie.mpd', true]]) {
+  test(file + (mse ? ' MediaSource' : ' software') + ' shares one clock between independently selected subtitles',
+    { timeout: 75000 }, async t => {
+      const page = await browser.newPage()
+      t.after(() => page.close())
+      reads.length = 0
+      page.on('console', message => { if (['error', 'warning'].includes(message.type())) t.diagnostic(message.text()) })
+      page.on('pageerror', error => t.diagnostic(error.stack))
+      await page.goto(origin)
+      const tracks = await page.evaluate(async ({ file, mse }) => {
+        const player = window.player = new AVPlayer({
+          container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+          checkUseMSE: () => mse, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+        })
+        await player.load(location.origin + '/' + file, {
+          isLive: false, externalSubtitles: file.endsWith('.mkv') ? [{ source: location.origin + '/side.vtt', title: 'Side' }] : []
+        })
+        const tracks = player.getSubtitleStreams()
+        await player.play({ video: true, audio: false, subtitle: true, preferMSE: mse, subtitleStreamId: tracks[0].id,
+          secondarySubtitleStreamId: tracks[1].id })
+        player.delegateText(true)
+        player.delegateText(true, 1)
+        return tracks
+      }, { file, mse })
+      t.diagnostic(JSON.stringify(tracks))
+      assert.equal(await page.evaluate(() => player.isMSE()), mse)
+      assert.equal(new Set(tracks.map(track => track.id)).size, tracks.length)
+      await page.waitForFunction(() => Number(player.currentTime) > 100)
+      await page.evaluate(() => player.pause())
+      const expectPair = async (left, right) => {
+        try {
+          await page.waitForFunction(([a, b]) => [a, b].every((label, slot) => {
+            const cues = player.readTextSubtitles(slot)
+            return label == null ? !cues.length : cues.some(cue => cue.text.includes(label))
+          }), [left, right], { timeout: 7000 })
+        }
+        catch (error) {
+          t.diagnostic(JSON.stringify({ reads, expected: [left, right], observed: await page.evaluate(() => ({
+            time: Number(player.currentTime), tracks: [0, 1].map(i => ({ id: player.getSelectedSubtitleStreamId(i),
+              events: player.readTextSubtitles(i, Number(player.currentTime), 6000) }))
+          })) }))
+          throw error
+        }
+      }
+      const seek = ms => page.evaluate(async ms => { if (await player.seek(BigInt(ms)) < 0n) throw Error('seek failed') }, ms)
+      await expectPair('en 0', 'fr 0')
+      await seek(10400)
+      await expectPair('en 3', 'fr 3')
+      await page.evaluate(async () => { player.setSubtitleDelay(3200, 1); await player.setSubtitleEnable(true, 1) })
+      await expectPair('en 3', 'fr 2')
+      await page.evaluate(() => player.swapSubtitles())
+      await expectPair('fr 2', 'en 3')
+      assert.deepEqual(await page.evaluate(() => [player.getSubtitleDelay(), player.getSubtitleDelay(1)]), [3200, 0])
+      await page.evaluate(() => player.setSubtitleEnable(false))
+      await expectPair(null, 'en 3')
+      await page.evaluate(async () => {
+        await player.selectSubtitle(player.getSelectedSubtitleStreamId(), 1)
+        player.delegateText(true, 1)
+      })
+      await expectPair(null, 'fr 3')
+      await page.evaluate(async id => {
+        player.setSubtitleDelay(0)
+        await player.selectSubtitle(id)
+        player.delegateText(true)
+      }, tracks[0].id)
+      await seek(1500)
+      await expectPair('en 0', 'fr 0')
+      if (file.endsWith('.mkv')) {
+        await page.evaluate(async id => {
+          await player.selectSubtitle(id, 1)
+          player.delegateText(true, 1)
+        }, tracks.find(track => track.title === 'Side').id)
+        await expectPair('en 0', 'Side caption')
+        await page.evaluate(async id => {
+          await player.selectSubtitle(id)
+          player.delegateAss(true)
+        }, tracks.find(track => track.styledSubtitle).id)
+        await page.waitForFunction(() => player.readAssDialogues(-1, 0)?.dialogues.includes('Styled line'))
+        await page.evaluate(() => player.setSubtitleEnable(false, 1))
+        assert.ok(await page.evaluate(() => player.readAssDialogues(-1, 0).dialogues.includes('Styled line')))
+      }
+      else {
+        for (const language of ['en', 'fr']) assert.ok(reads.some(name => name === language + '-4.vtt'))
+      }
+      assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1)
+      await page.evaluate(() => player.destroy())
+      assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 0)
+    })
+}

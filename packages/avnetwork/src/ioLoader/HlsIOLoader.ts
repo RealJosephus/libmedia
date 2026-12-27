@@ -464,6 +464,8 @@ export default class HlsIOLoader extends IOLoader {
 
   private audioSelectedIndex: number
   private subtitleSelectedIndex: number
+  private subtitleChannels = new Map<string, { index: number, loader: MediaLoader }>()
+  private openingSubtitles = new Map<string, AbortController>()
 
   private sleep: Sleep
   private aborted: boolean
@@ -676,11 +678,49 @@ export default class HlsIOLoader extends IOLoader {
     return 0
   }
 
+  public async openSubtitleChannel(key: string, index: number, language?: string, title?: string) {
+    const group = this.masterPlaylist?.variants[this.mediaPlayListIndex]?.subtitles
+    if (!group || this.aborted || this.subtitleChannels.has(key)) return false
+    if (language || title) index = group.findIndex(item => item.language === language && item.name === title)
+    if (!group[index]?.uri) return false
+    const initial = this.loaders.get(AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+    if (initial && index === this.subtitleSelectedIndex) {
+      this.loaders.delete(AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+      this.subtitleChannels.set(key, { index, loader: initial })
+      return true
+    }
+    const url = this.buildUrl(group[index].uri)
+    const controller = new AbortController()
+    this.openingSubtitles.set(key, controller)
+    try {
+      const list = await fetchMediaPlayList(url, this.info, this.options, controller.signal)
+      if (!list?.segments?.length || controller.signal.aborted || this.aborted
+        || this.masterPlaylist.variants[this.mediaPlayListIndex]?.subtitles !== group) return false
+      this.subtitleChannels.set(key, { index, loader: new MediaLoader(this.options, this.info, url, list) })
+      return true
+    }
+    finally {
+      this.openingSubtitles.delete(key)
+    }
+  }
+
+  public async closeSubtitleChannel(key: string) {
+    this.openingSubtitles.get(key)?.abort()
+    const channel = this.subtitleChannels.get(key)
+    this.subtitleChannels.delete(key)
+    if (channel) await channel.loader.abort()
+  }
+
   public async read(buffer: Uint8ArrayInterface, options: {
     mediaType: AVMediaType
+    subtitleChannel?: string
   }): Promise<number> {
     if (!options) {
       return errorType.INVALID_ARGUMENT
+    }
+    if (options.mediaType === AVMediaType.AVMEDIA_TYPE_SUBTITLE && options.subtitleChannel) {
+      const channel = this.subtitleChannels.get(options.subtitleChannel)
+      return channel ? channel.loader.read(buffer) : IOError.END
     }
     const ret = await this.loaders.get(options.mediaType).read(buffer)
     if (ret < 0 && ret !== IOError.AGAIN) {
@@ -691,12 +731,17 @@ export default class HlsIOLoader extends IOLoader {
 
   public async seek(timestamp: int64, options: {
     mediaType: AVMediaType
+    subtitleChannel?: string
   }) {
 
     if (!options) {
       return errorType.INVALID_ARGUMENT
     }
 
+    if (options.mediaType === AVMediaType.AVMEDIA_TYPE_SUBTITLE && options.subtitleChannel) {
+      const channel = this.subtitleChannels.get(options.subtitleChannel)
+      return channel ? channel.loader.seek(timestamp, this.start) : errorType.INVALID_ARGUMENT
+    }
     await this.loaders.get(options.mediaType).seek(timestamp, this.start)
 
     if (this.status === IOLoaderStatus.COMPLETE) {
@@ -710,10 +755,12 @@ export default class HlsIOLoader extends IOLoader {
   }
 
   public async abort() {
+    this.aborted = true
+    this.openingSubtitles.forEach(controller => controller.abort())
+    await Promise.all([...this.subtitleChannels.keys()].map(key => this.closeSubtitleChannel(key)))
     for (let loader of this.loaders) {
       await loader[1].abort()
     }
-    this.aborted = true
     if (this.sleep) {
       this.sleep.stop()
       this.sleep = null
@@ -820,16 +867,23 @@ export default class HlsIOLoader extends IOLoader {
         // audio or subtitle group can be reordered between video variants.
         const previous = this.masterPlaylist.variants[this.mediaPlayListIndex]
         const updates: Array<() => void> = []
-        for (const kind of ['audio', 'subtitles'] as const) {
-          const audio = kind === 'audio'
-          const loader = this.loaders.get(audio ? AVMediaType.AVMEDIA_TYPE_AUDIO : AVMediaType.AVMEDIA_TYPE_SUBTITLE)
-          if (!loader) {
-            continue
-          }
-          const old = previous[kind][audio ? this.audioSelectedIndex : this.subtitleSelectedIndex]
+        const dependencies = [
+          { audio: true, loader: this.loaders.get(AVMediaType.AVMEDIA_TYPE_AUDIO), index: this.audioSelectedIndex,
+            commit: (next: number) => { this.audioSelectedIndex = next } },
+          { audio: false, loader: this.loaders.get(AVMediaType.AVMEDIA_TYPE_SUBTITLE), index: this.subtitleSelectedIndex,
+            commit: (next: number) => { this.subtitleSelectedIndex = next } },
+          ...[...this.subtitleChannels.values()].map(channel => ({
+            audio: false, loader: channel.loader, index: channel.index, commit: (next: number) => { channel.index = next }
+          }))
+        ]
+        for (const dependency of dependencies) {
+          const { loader, audio } = dependency
+          if (!loader) continue
+          const kind = audio ? 'audio' : 'subtitles'
+          const old = previous[kind][dependency.index]
           const group = currentVariant[kind]
           let next = group.findIndex(item => item.name === old?.name && item.language === old?.language)
-          if (next === -1 && old?.language) {
+          if (next === -1 && old?.language && (audio || group.filter(item => item.language === old.language).length === 1)) {
             next = group.findIndex(item => item.language === old.language)
           }
           if (next === -1 || !group[next].uri) {
@@ -843,14 +897,7 @@ export default class HlsIOLoader extends IOLoader {
             }
             updates.push(() => loader.setMediaPlayList(url, replacement))
           }
-          updates.push(() => {
-            if (audio) {
-              this.audioSelectedIndex = next
-            }
-            else {
-              this.subtitleSelectedIndex = next
-            }
-          })
+          updates.push(() => dependency.commit(next))
         }
         for (const update of updates) {
           update()

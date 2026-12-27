@@ -280,7 +280,10 @@ function parsePeriod(result: MPD, period: Period, url: string) {
       if (rItem.ContentProtection) {
         protection = parseProtection(rItem.ContentProtection)
       }
-      if (rItem.SegmentBase) {
+      const subtitle = contentType === 'text' || mimeType === 'text/vtt' || mimeType === 'application/ttml+xml'
+        || mimeType === 'application/mp4'
+      if (rItem.SegmentBase || (subtitle && rItem.BaseURL && !rItem.SegmentTemplate
+        && !asItem.SegmentTemplate && !rItem.SegmentList)) {
         if (mimeType === 'video/mp4' || contentType === 'video') {
           list.mediaList.video.push({
             id: rItem.id,
@@ -314,7 +317,7 @@ function parsePeriod(result: MPD, period: Period, url: string) {
             lang
           })
         }
-        else if (mimeType === 'application/mp4' || contentType === 'text') {
+        else if (subtitle) {
           list.mediaList.subtitle.push({
             id: rItem.id,
             file: baseURL,
@@ -478,11 +481,13 @@ function parsePeriod(result: MPD, period: Period, url: string) {
             lang
           })
         }
-        else if (mimeType === 'application/mp4' || contentType === 'text') {
+        else if (subtitle) {
           list.mediaList.subtitle.push({
             id: rItem.id,
             baseURL,
-            initSegment: baseURL + initSegment.replace(/\$RepresentationID\$/g, rItem.id).replace(/\$Bandwidth\$/g, toString(bandwidth)),
+            initSegment: initSegment
+              ? baseURL + initSegment.replace(/\$RepresentationID\$/g, rItem.id).replace(/\$Bandwidth\$/g, toString(bandwidth))
+              : undefined,
             mediaSegments,
             mimeType,
             codecs,

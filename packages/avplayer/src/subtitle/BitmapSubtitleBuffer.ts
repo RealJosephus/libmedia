@@ -1,4 +1,4 @@
-export type BitmapSubtitleType = 'pgs' | 'vobsub'
+export type BitmapSubtitleType = 'pgs' | 'vobsub' | 'dvb'
 
 export interface BitmapSubtitlePacket {
   time: number
@@ -10,6 +10,8 @@ export interface BitmapSubtitlePacket {
  * Single-consumer handoff for a host bitmap decoder. The demuxer recycles
  * packet storage immediately, so none of its views may escape the callback.
  */
+let nextGeneration = 0
+
 export default class BitmapSubtitleBuffer {
   private format: BitmapSubtitleType
   private header = new Uint8Array(0)
@@ -30,7 +32,7 @@ export default class BitmapSubtitleBuffer {
   }
 
   reset() {
-    this.generation++
+    this.generation = ++nextGeneration
     this.bytes = 0
     this.packets = []
     this.ended = false

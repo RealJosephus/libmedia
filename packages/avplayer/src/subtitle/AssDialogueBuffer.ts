@@ -1,4 +1,6 @@
 /** A host renderer can copy new ASS packets incrementally and replay the current window after a seek. */
+let nextGeneration = 0
+
 export default class AssDialogueBuffer {
   private header = ''
   private generation = 0
@@ -7,7 +9,7 @@ export default class AssDialogueBuffer {
 
   reset(header = this.header) {
     this.header = header
-    this.generation++
+    this.generation = ++nextGeneration
     this.arrivals = 0
     this.cues.length = 0
   }
@@ -17,7 +19,7 @@ export default class AssDialogueBuffer {
       const retained = this.cues.filter(cue => cue.end > position)
       if (retained.length !== this.cues.length) {
         this.cues = retained
-        this.generation++
+        this.generation = ++nextGeneration
       }
     }
     this.cues.push({ end, line })

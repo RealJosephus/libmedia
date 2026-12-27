@@ -173,6 +173,7 @@ import { WebAudioDecoder, WebVideoDecoder } from '@libmedia/avcodec'
 import { readWasmResponse, resolveDecoderResource } from './function/resolveDecoderResource'
 import JitterBufferController from './JitterBufferController'
 import type SubtitleRender from './subtitle/SubtitleRender'
+import type { TextSubtitleCue } from './subtitle/TextSubtitleBuffer'
 import type { playerEventChanged, playerEventChanging, playerEventError, playerEventNoParam,
   playerEventProgress, playerEventSubtitleDelayChange, playerEventTime, playerEventVolumeChange
 } from './type'
@@ -191,6 +192,26 @@ const ObjectFitMap = {
   [RenderMode.FILL]: 'cover',
   [RenderMode.FIT]: 'contain'
 }
+
+export type SubtitleSlot = 0 | 1
+interface SubtitleSource {
+  kind: 'external' | 'embedded' | 'rendition'
+  id: number
+  index: number
+  taskId?: string
+  stream?: AVStreamInterface
+  language?: string
+  title?: string
+  running?: boolean
+}
+
+interface SubtitleState {
+  source?: SubtitleSource
+  render?: SubtitleRender
+  delay: number
+}
+
+const emptyTextSubtitles: readonly TextSubtitleCue[] = []
 
 export interface ExternalSubtitle {
   /**
@@ -258,6 +279,8 @@ export interface DRMSystemOptions {
 export interface AVPlayerOptions {
   /** Opt into decoding PGS and VobSub with a host renderer via readBitmapSubtitles. */
   delegateBitmapSubtitles?: boolean
+  /** The host accepts DVB subtitle PES payloads or raw DVB segments. */
+  delegateDvbSubtitles?: boolean
   /**
    * dom 挂载元素
    * 
@@ -440,6 +463,9 @@ export interface AVPlayerPlayOptions {
    * 是否播放字幕
    */
   subtitle?: boolean
+  /** Optional initial pair, using ids from getSubtitleStreams(). */
+  subtitleStreamId?: number
+  secondarySubtitleStreamId?: number
   /**
    * 强制使用音频作为主时间同步
    */
@@ -724,14 +750,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
   private selectedVideoStream: AVStreamInterface
   private selectedAudioStream: AVStreamInterface
-  private selectedSubtitleStream: AVStreamInterface
-  private lastSelectedInnerSubtitleStreamIndex: int32
-
-  private subtitleRender: SubtitleRender
-
+  private subtitleSlots: SubtitleState[] = [{ delay: 0 }, { delay: 0 }]
+  private subtitleSources: SubtitleSource[] = []
+  private subtitleFlags: int32 = 0
   private externalSubtitleTasks: ExternalSubtitleTask[]
   private subtitleUpdate: Promise<void> = Promise.resolve()
-  private subtitleUpdateId = 0
+  private subtitleGeneration = 0
 
   private changingStreamPending: {
     pending: PromisePending
@@ -764,7 +788,6 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       this
     )
     this.externalSubtitleTasks = []
-    this.lastSelectedInnerSubtitleStreamIndex = -1
     this.changingStreamPending = []
     this.handleChangingStreamPendingTimer = new Timer(() => {
       this.handleChangingStreamPending()
@@ -800,7 +823,13 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   /**
    * @hidden
    */
+  private isBitmapSubtitle(codec: AVCodecID) {
+    return codec === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE || codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+      || codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE
+  }
+
   private isCodecIdSupported(codecId: AVCodecID, codecType: AVMediaType, isMSE: boolean = false) {
+    if (codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE) return !!this.options.delegateDvbSubtitles
     if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE || codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE) {
       return !!this.options.delegateBitmapSubtitles
     }
@@ -1206,7 +1235,11 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private async replayTo(timestamp: int64) {
-    if (defined(ENABLE_SUBTITLE_RENDER)) await this.subtitleRender?.beforeSeek()
+    return this.updateSubtitles(() => this.replayMedia(timestamp))
+  }
+
+  private async replayMedia(timestamp: int64) {
+    if (defined(ENABLE_SUBTITLE_RENDER)) await this.prepareSubtitleSeek()
 
     let seekedTimestamp = NOPTS_VALUE_BIGINT
 
@@ -1222,20 +1255,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           seekedTimestamp = ts
         }
       }
-      if (this.subtitleTaskId && this.selectedSubtitleStream) {
-        await AVPlayer.DemuxerThread.seek(this.subtitleTaskId, timestamp, AVSeekFlags.TIMESTAMP)
-      }
     }
     else {
       seekedTimestamp = await AVPlayer.DemuxerThread.seek(this.taskId, timestamp, AVSeekFlags.FRAME)
     }
 
-    if (this.subtitleRender) {
-      const subtitleTime = timestamp - this.subtitleRender.getDelay()
-      for (let i = 0; i < this.externalSubtitleTasks.length; i++) {
-        await AVPlayer.DemuxerThread.seek(this.externalSubtitleTasks[i].taskId, subtitleTime, AVSeekFlags.FRAME)
-      }
-    }
+    if (defined(ENABLE_SUBTITLE_RENDER)) await this.seekIndependentSubtitles(timestamp)
 
     if (seekedTimestamp < 0n) {
       return seekedTimestamp
@@ -1310,9 +1335,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       }
     }
 
-    if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-      this.subtitleRender.start()
-    }
+    if (defined(ENABLE_SUBTITLE_RENDER)) this.startSubtitles()
 
     return seekedTimestamp > timestamp ? seekedTimestamp : timestamp
   }
@@ -1454,37 +1477,168 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     })
   }
 
-  private async createSubtitleRender(subtitleStream: AVStreamInterface, taskId: string) {
+  private updateSubtitles<T>(action: () => Promise<T>): Promise<T> {
+    const generation = this.subtitleGeneration
+    const next = this.subtitleUpdate.then(() => {
+      if (this.stopPending || this.subtitleGeneration !== generation) throw Error('Subtitle session ended')
+      return action()
+    })
+    this.subtitleUpdate = next.then(() => {}, () => {})
+    return next
+  }
 
-    if (this.isMediaStreamMode()) {
-      return
+  private addSubtitleStreams(streams: AVStreamInterface[], taskId: string, external = false) {
+    for (const stream of streams) {
+      if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) continue
+      this.subtitleSources.push({
+        id: stream.id, index: stream.index, taskId, stream, kind: external ? 'external' : 'embedded',
+        language: stream.metadata[AVStreamMetadataKey.LANGUAGE] as string,
+        title: stream.metadata[AVStreamMetadataKey.TITLE] as string
+      })
+    }
+  }
+
+  private async openSubtitleRendition(source: SubtitleSource) {
+    const taskId = generateUUID()
+    if (!await AVPlayer.IOThread.openSubtitleChannel(this.taskId, taskId, source.index, source.language, source.title)) {
+      throw Error('Subtitle rendition unavailable')
+    }
+    source.taskId = taskId
+    try {
+      const ret = await AVPlayer.DemuxerThread.registerTask({
+        taskId, mainTaskId: this.taskId, flags: this.subtitleFlags,
+        format: Ext2Format[this.ext], stats: addressof(this.GlobalData.stats), isLive: this.isLive_,
+        ioloaderOptions: { mediaType: AVMediaType.AVMEDIA_TYPE_SUBTITLE, subtitleChannel: taskId },
+        avpacketList: addressof(this.GlobalData.avpacketList),
+        avpacketListMutex: addressof(this.GlobalData.avpacketListMutex)
+      })
+      if (ret < 0 || await AVPlayer.DemuxerThread.openStream(taskId) < 0) throw Error('Cannot open subtitle rendition')
+      const context = await AVPlayer.DemuxerThread.analyzeStreams(taskId)
+      if (is.number(context)) throw Error('Cannot analyze subtitle rendition')
+      const stream = context.streams.find(item => item.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+      if (!stream || !this.isCodecIdSupported(stream.codecpar.codecId, AVMediaType.AVMEDIA_TYPE_SUBTITLE)) {
+        throw Error('Unsupported subtitle rendition')
+      }
+      stream.id = source.id
+      if (source.language) stream.metadata[AVStreamMetadataKey.LANGUAGE] = source.language
+      if (source.title) stream.metadata[AVStreamMetadataKey.TITLE] = source.title
+      source.stream = stream
+      this.formatContext.streams.push(stream)
+    }
+    catch (error) {
+      await this.closeSubtitleRendition(source)
+      throw error
+    }
+  }
+
+  private async closeSubtitleRendition(source: SubtitleSource) {
+    if (source.kind !== 'rendition' || !source.taskId) return
+    const taskId = source.taskId
+    source.taskId = null
+    source.running = false
+    this.formatContext.streams = this.formatContext.streams.filter(stream => stream !== source.stream)
+    source.stream = null
+    await AVPlayer.IOThread.closeSubtitleChannel(this.taskId, taskId)
+    await AVPlayer.DemuxerThread.unregisterTask(taskId)
+  }
+
+  private async releaseSubtitle(slot: SubtitleState) {
+    const { render, source } = slot
+    if (!render) return
+    slot.render = null
+    await render.beforeSeek()
+    await AVPlayer.DemuxerThread.disconnectSubtitle(source.taskId, source.stream.index)
+    render.destroy()
+    await this.closeSubtitleRendition(source)
+  }
+
+  private async positionSubtitle(source: SubtitleSource, position: bigint) {
+    if (source.kind === 'embedded') {
+      await AVPlayer.DemuxerThread.replaySubtitle(source.taskId, source.stream.index, position)
+    }
+    else if (source.kind === 'external' || !this.isLive_) {
+      const flags = source.kind === 'external' ? AVSeekFlags.FRAME : AVSeekFlags.TIMESTAMP
+      const result = await AVPlayer.DemuxerThread.seek(source.taskId, position < 0n ? 0n : position, flags, source.stream.index)
+      if (result < 0n) throw Error('Cannot seek subtitle stream')
+    }
+  }
+
+  private async attachSubtitle(source: SubtitleSource, index: SubtitleSlot) {
+    if (this.isMediaStreamMode()) throw Error('Subtitle rendering requires a video surface')
+    const slot = this.subtitleSlots[index]
+    const other = this.subtitleSlots[1 - index]
+    if (slot.source === source && slot.render) return
+    if (other.render && other.source === source) throw Error('Subtitle stream is already selected')
+    if (source.kind === 'rendition' && !source.stream) await this.openSubtitleRendition(source)
+    const { stream, taskId } = source
+    if (!stream || !this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType)) {
+      throw Error('Unsupported subtitle stream')
     }
 
-    if (defined(ENABLE_SUBTITLE_RENDER)) {
-      this.subtitleRender = new (await import('./subtitle/SubtitleRender')).default({
+    // Prepare the replacement before releasing the old one. A failed
+    // external fetch or unplayable rendition leaves both current tracks live.
+    let render: SubtitleRender
+    let connected = false
+    try {
+      render = new (await import('./subtitle/SubtitleRender')).default({
         dom: this.canvas || this.video || this.options.container as HTMLDivElement,
-        getCurrentTime: () => {
-          return this.currentTime
-        },
+        getCurrentTime: () => this.currentTime,
         avpacketList: addressof(this.GlobalData.avpacketList),
         avpacketListMutex: addressof(this.GlobalData.avpacketListMutex),
-        codecpar: subtitleStream.codecpar,
+        codecpar: stream.codecpar,
         container: this.options.container as HTMLDivElement,
         videoWidth: this.selectedVideoStream?.codecpar.width ?? 0,
         videoHeight: this.selectedVideoStream?.codecpar.height ?? 0
       })
-
-      this.subtitleRender.setDemuxTask(taskId)
-
-      this.selectedSubtitleStream = subtitleStream
-
-      if (taskId === this.taskId) {
-        this.lastSelectedInnerSubtitleStreamIndex = subtitleStream.index
+      render.setDemuxTask(taskId)
+      render.setDelay(static_cast<int64>(slot.delay))
+      const position = (this.seekedTimestamp >= 0n ? this.seekedTimestamp : this.currentTime) - render.getDelay()
+      const port = render.getDemuxerPort(taskId)
+      await AVPlayer.DemuxerThread.connectStreamTask.transfer(port).invoke(taskId, stream.index, port, position)
+      connected = true
+      if (source.kind !== 'embedded') {
+        if (source.running || position > 0n) await this.positionSubtitle(source, position)
+        if (!source.running) {
+          await AVPlayer.DemuxerThread.startDemux(taskId, source.kind === 'rendition' && this.isLive_, 10)
+          source.running = true
+        }
       }
-
-      AVPlayer.DemuxerThread.connectStreamTask.transfer(this.subtitleRender.getDemuxerPort(taskId))
-        .invoke(taskId, subtitleStream.index, this.subtitleRender.getDemuxerPort(taskId))
+      if (this.stopPending) throw Error('Subtitle session ended')
+      await this.releaseSubtitle(slot)
+      slot.source = source
+      slot.render = render
+      if (this.status !== AVPlayerStatus.PLAYING) render.start()
     }
+    catch (error) {
+      if (connected) await AVPlayer.DemuxerThread.disconnectSubtitle(taskId, stream.index)
+      render?.destroy()
+      await this.closeSubtitleRendition(source)
+      throw error
+    }
+  }
+
+  private async prepareSubtitleSeek() {
+    await Promise.all(this.subtitleSlots.map(slot => slot.render?.beforeSeek()))
+    const offsets: [number, number][] = []
+    for (const slot of this.subtitleSlots) {
+      if (slot.render && slot.source.kind === 'embedded' && slot.source.taskId === this.taskId) {
+        offsets.push([slot.source.stream.index, slot.delay])
+      }
+    }
+    await AVPlayer.DemuxerThread.setSubtitleDelays(this.taskId, offsets)
+  }
+
+  private async seekIndependentSubtitles(time: bigint) {
+    await Promise.all(this.subtitleSlots.map(async ({ render, source }) => {
+      if (!render || source.kind === 'embedded') return
+      await this.positionSubtitle(source, time - render.getDelay()).catch(() => {
+        logger.warn('Failed to seek a subtitle stream')
+      })
+    }))
+  }
+
+  private startSubtitles() {
+    this.subtitleSlots.forEach(slot => slot.render?.start())
   }
 
   /**
@@ -1614,23 +1768,11 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       || this.status === AVPlayerStatus.SEEKING
       || this.status === AVPlayerStatus.CHANGING
 
-    if (handleStatus) {
-      await AVPlayer.DemuxerThread.seek(taskId, this.currentTime, AVSeekFlags.FRAME)
-    }
-
-    if (defined(ENABLE_SUBTITLE_RENDER)) {
-      if (handleStatus && !this.subtitleRender) {
-        await this.createSubtitleRender(stream, taskId)
-        this.subtitleRender.start()
-      }
-      else if (this.subtitleRender) {
-        await AVPlayer.DemuxerThread.connectStreamTask.transfer(this.subtitleRender.getDemuxerPort(taskId))
-          .invoke(taskId, stream.index, this.subtitleRender.getDemuxerPort(taskId))
-      }
-    }
-
-    await AVPlayer.DemuxerThread.startDemux(taskId, false, 10)
     this.externalSubtitleTasks.push(externalSubtitleTask)
+    this.addSubtitleStreams([stream], taskId, true)
+    if (defined(ENABLE_SUBTITLE_RENDER) && handleStatus && !this.subtitleSlots[0].source && !this.isMediaStreamMode()) {
+      await this.selectSubtitle(stream.id)
+    }
 
     this.fire(eventType.STREAM_UPDATE)
 
@@ -1681,6 +1823,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
     memset(addressof(this.GlobalData.stats), 0, sizeof(Stats))
     this.externalSubtitleTasks.length = 0
+    this.subtitleSources.length = 0
 
     await AVPlayer.startDemuxPipeline(this.options.enableWorker)
 
@@ -1938,26 +2081,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         })
     }
 
-    if (defined(ENABLE_PROTOCOL_DASH) && this.isDash() || defined(ENABLE_PROTOCOL_HLS) && this.isHls()) {
-      const hasSubtitle = await AVPlayer.IOThread.hasSubtitle(this.taskId)
-      if (hasSubtitle) {
-        // dash 和 hls 的字幕
-        this.subtitleTaskId = generateUUID()
-        await AVPlayer.DemuxerThread.registerTask({
-          taskId: this.subtitleTaskId,
-          mainTaskId: this.taskId,
-          flags,
-          format: Ext2Format[this.ext],
-          stats: addressof(this.GlobalData.stats),
-          isLive: this.isLive_,
-          ioloaderOptions: {
-            mediaType: AVMediaType.AVMEDIA_TYPE_SUBTITLE
-          },
-          avpacketList: addressof(this.GlobalData.avpacketList),
-          avpacketListMutex: addressof(this.GlobalData.avpacketListMutex)
-        })
-      }
-    }
+    this.subtitleFlags = flags
 
     this.fire(eventType.PROGRESS, [AVPlayerProgress.OPEN_FILE])
 
@@ -1982,6 +2106,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       logger.fatal('not found any stream')
     }
 
+    this.addSubtitleStreams(formatContext.streams, this.taskId)
     if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subTaskId) {
       ret = await AVPlayer.DemuxerThread.openStream(this.subTaskId, maxProbeDuration)
       if (ret < 0) {
@@ -1995,26 +2120,28 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       else if (!subFormatContext.streams.length) {
         logger.fatal('not found any stream')
       }
-      formatContext.streams = formatContext.streams.concat(subFormatContext.streams)
-    }
-
-    if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subtitleTaskId) {
-      ret = await AVPlayer.DemuxerThread.openStream(this.subtitleTaskId, maxProbeDuration)
-      if (ret < 0) {
-        logger.fatal(`open subtitle stream failed, ret: ${ret}, taskId: ${this.subtitleTaskId}`)
-      }
-      const subFormatContext = await AVPlayer.DemuxerThread.analyzeStreams(this.subtitleTaskId)
-      if (is.number(subFormatContext)) {
-        logger.fatal(`analyze subtitle stream failed, ret: ${subFormatContext}`)
-        return
-      }
-      else if (!subFormatContext.streams.length) {
-        logger.fatal('not found any stream')
-      }
+      this.addSubtitleStreams(subFormatContext.streams, this.subTaskId)
       formatContext.streams = formatContext.streams.concat(subFormatContext.streams)
     }
 
     this.formatContext = formatContext
+    if (defined(ENABLE_SUBTITLE_RENDER) && (this.isHls() || this.isDash())) {
+      const manifest = await AVPlayer.IOThread.getSubtitleList(this.taskId)
+      const renditions: SubtitleSource[] = manifest.list.map((entry, index) => ({
+        id: 0x40000000 + index, kind: 'rendition', index, language: entry.lang, title: entry.codec
+      }))
+      this.subtitleSources.push(...renditions)
+      const initial = renditions[manifest.selectedIndex]
+      if (initial && !this.isMediaStreamMode()) {
+        try {
+          await this.openSubtitleRendition(initial)
+          this.subtitleTaskId = initial.taskId
+        }
+        catch {
+          logger.warn('Initial subtitle rendition unavailable')
+        }
+      }
+    }
 
     if (options.externalSubtitles) {
       for (let i = 0; i < options.externalSubtitles.length; i++) {
@@ -2767,9 +2894,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         if (this.jitterBufferController) {
           this.jitterBufferController.start()
         }
-        if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-          this.subtitleRender.start()
-        }
+        if (defined(ENABLE_SUBTITLE_RENDER)) this.startSubtitles()
       })
     }
 
@@ -2790,23 +2915,14 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       await this.playUseDecoder(options, requestedAudio)
     }
 
-    if (defined(ENABLE_SUBTITLE_RENDER)) {
-      const subtitleStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_SUBTITLE)
-      if (subtitleStream && options.subtitle && this.isCodecIdSupported(subtitleStream.codecpar.codecId, subtitleStream.codecpar.codecType)) {
-        const externalTask = this.externalSubtitleTasks.find((task) => {
-          return task.streamId === subtitleStream.id
-        })
-        await this.createSubtitleRender(subtitleStream, externalTask ? externalTask.taskId : (this.subtitleTaskId || this.taskId))
-      }
-
-      if (this.subtitleRender && this.externalSubtitleTasks.length) {
-        for (let i = 0; i < this.externalSubtitleTasks.length; i++) {
-          const stream = this.formatContext.streams.find(((s) => s.id === this.externalSubtitleTasks[i].streamId))
-          if (stream !== subtitleStream) {
-            await AVPlayer.DemuxerThread.connectStreamTask.transfer(this.subtitleRender.getDemuxerPort(this.externalSubtitleTasks[i].taskId))
-              .invoke(this.externalSubtitleTasks[i].taskId, stream.index, this.subtitleRender.getDemuxerPort(this.externalSubtitleTasks[i].taskId))
-          }
-        }
+    if (defined(ENABLE_SUBTITLE_RENDER) && !this.isMediaStreamMode()) {
+      const candidates = this.formatContext.streams.filter(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE
+        && this.isCodecIdSupported(stream.codecpar.codecId, AVMediaType.AVMEDIA_TYPE_SUBTITLE))
+      const initial = options.subtitleStreamId ?? (options.subtitle
+        ? this.findBestStream(candidates, AVMediaType.AVMEDIA_TYPE_SUBTITLE)?.id : undefined)
+      if (initial != null && initial >= 0) await this.selectSubtitle(initial)
+      if (options.secondarySubtitleStreamId != null && options.secondarySubtitleStreamId >= 0) {
+        await this.selectSubtitle(options.secondarySubtitleStreamId, 1)
       }
     }
 
@@ -2830,9 +2946,6 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
     if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subTaskId && this.selectedVideoStream) {
       promises.push(AVPlayer.DemuxerThread.startDemux(this.subTaskId, this.isLive_, minQueueLength))
-    }
-    if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subtitleTaskId && this.selectedSubtitleStream) {
-      promises.push(AVPlayer.DemuxerThread.startDemux(this.subtitleTaskId, this.isLive_, 10))
     }
 
     // 在调用 play 之前调了 seek，同步到 seek 时间点
@@ -2928,9 +3041,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       if (this.jitterBufferController) {
         this.jitterBufferController.start()
       }
-      if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-        this.subtitleRender.start()
-      }
+      if (defined(ENABLE_SUBTITLE_RENDER)) this.startSubtitles()
     })
   }
 
@@ -2973,9 +3084,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         if (this.jitterBufferController) {
           this.jitterBufferController.stop()
         }
-        if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-          this.subtitleRender.pause()
-        }
+        if (defined(ENABLE_SUBTITLE_RENDER)) this.subtitleSlots.forEach(slot => slot.render?.pause())
       })
     }
     else {
@@ -2983,7 +3092,11 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
   }
 
-  private async doSeek(timestamp: int64, streamIndex: int32, options: {
+  private async doSeek(timestamp: int64, streamIndex: int32, options: { onBeforeSeek?: Function } = {}) {
+    return this.updateSubtitles(() => this.seekMedia(timestamp, streamIndex, options))
+  }
+
+  private async seekMedia(timestamp: int64, streamIndex: int32, options: {
     onBeforeSeek?: Function
   } = {}) {
 
@@ -3001,7 +3114,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       await options.onBeforeSeek()
     }
 
-    if (defined(ENABLE_SUBTITLE_RENDER)) await this.subtitleRender?.beforeSeek()
+    if (defined(ENABLE_SUBTITLE_RENDER)) await this.prepareSubtitleSeek()
 
     let seekedTimestamp = NOPTS_VALUE_BIGINT
 
@@ -3020,10 +3133,6 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
     else {
       seekedTimestamp = await AVPlayer.DemuxerThread.seek(this.taskId, timestamp, AVSeekFlags.FRAME, streamIndex)
-    }
-
-    if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subtitleTaskId && this.selectedSubtitleStream) {
-      await AVPlayer.DemuxerThread.seek(this.subtitleTaskId, timestamp, AVSeekFlags.TIMESTAMP)
     }
 
     if (seekedTimestamp >= 0n) {
@@ -3101,14 +3210,10 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     ) {
       this.seekedTimestamp = seekedTimestamp > timestamp ? seekedTimestamp : timestamp
     }
-    if (this.subtitleRender) {
-      const subtitleTime = this.currentTime - this.subtitleRender.getDelay()
-      for (let i = 0; i < this.externalSubtitleTasks.length; i++) {
-        await AVPlayer.DemuxerThread.seek(this.externalSubtitleTasks[i].taskId, subtitleTime, AVSeekFlags.FRAME)
-      }
-    }
-    if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-      this.subtitleRender.start()
+    if (defined(ENABLE_SUBTITLE_RENDER)) {
+      const actual = seekedTimestamp >= 0n ? bigint.max(seekedTimestamp, timestamp) : this.currentTime
+      await this.seekIndependentSubtitles(actual)
+      this.startSubtitles()
     }
 
     return seekedTimestamp >= 0n ? (seekedTimestamp > timestamp ? seekedTimestamp : timestamp) : seekedTimestamp
@@ -3233,8 +3338,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
          */
         mediaType: dumpUtils.dumpKey(mediaType2AVMediaType, stream.codecpar.codecType),
         styledSubtitle: stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ASS || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_SSA,
-        bitmapSubtitle: stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
-          || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE,
+        bitmapSubtitle: this.isBitmapSubtitle(stream.codecpar.codecId),
         subtitleSupported: stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE
           && this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType),
         codecparProxy: accessof(stream.codecpar)
@@ -3301,26 +3405,49 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * 
    * @returns 
    */
-  public getSelectedSubtitleStreamId() {
-    if (this.selectedSubtitleStream) {
-      return this.selectedSubtitleStream.id
-    }
-    return -1
+  public getSelectedSubtitleStreamId(slot: SubtitleSlot = 0) {
+    return this.subtitleSlots[slot].source?.id ?? -1
+  }
+
+  public isSubtitleEnabled(slot: SubtitleSlot = 0) {
+    return !!this.subtitleSlots[slot].render
+  }
+
+  /** Includes independent manifest renditions as well as file and external streams. */
+  public getSubtitleStreams() {
+    return this.subtitleSources.map(({ id, index, language, title, stream }) => {
+      const codec = stream ? stream.codecpar.codecId : AVCodecID.AV_CODEC_ID_NONE
+      return {
+        id, index, language, title,
+        styledSubtitle: codec === AVCodecID.AV_CODEC_ID_ASS || codec === AVCodecID.AV_CODEC_ID_SSA,
+        bitmapSubtitle: this.isBitmapSubtitle(codec),
+        subtitleSupported: !stream || this.isCodecIdSupported(codec, AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+      }
+    })
   }
 
   /** Read new packets for the selected ASS/SSA track. A new generation includes its script header. */
-  public readAssDialogues(generation: number, count: number) {
-    return this.subtitleRender?.readAssDialogues(generation, count) ?? null
+  public readAssDialogues(generation: number, count: number, slot: SubtitleSlot = 0) {
+    return this.subtitleSlots[slot].render?.readAssDialogues(generation, count) ?? null
   }
 
   /** Drain transferable bitmap packets. A seek or track change starts a new generation. */
-  public readBitmapSubtitles(generation: number) {
-    return this.subtitleRender?.readBitmapSubtitles(generation) ?? null
+  public readBitmapSubtitles(generation: number, slot: SubtitleSlot = 0) {
+    return this.subtitleSlots[slot].render?.readBitmapSubtitles(generation) ?? null
+  }
+
+  /** Events use unshifted milliseconds. Apply the track delay only when choosing the visible window. */
+  public readTextSubtitles(slot: SubtitleSlot = 0, mediaTimeMs = Number(this.currentTime), lookaheadMs = 0) {
+    return this.subtitleSlots[slot].render?.readTextSubtitles(mediaTimeMs, lookaheadMs) ?? emptyTextSubtitles
+  }
+
+  public delegateText(enabled: boolean, slot: SubtitleSlot = 0) {
+    this.subtitleSlots[slot].render?.delegateText(enabled)
   }
 
   /** A host rendering these packets owns their pixels until the track changes or the host detaches. */
-  public delegateAss(enabled: boolean) {
-    this.subtitleRender?.delegateAss(enabled)
+  public delegateAss(enabled: boolean, slot: SubtitleSlot = 0) {
+    this.subtitleSlots[slot].render?.delegateAss(enabled)
   }
 
   /**
@@ -3381,6 +3508,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
 
     let resolve: () => void
+    this.subtitleGeneration++
     this.stopPending = new Promise((r) => {
       resolve = r
     })
@@ -3410,11 +3538,13 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subTaskId) {
         await AVPlayer.DemuxerThread.stop(this.subTaskId)
       }
-      if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subtitleTaskId) {
-        await AVPlayer.DemuxerThread.stop(this.subtitleTaskId)
-      }
     }
 
+    if (defined(ENABLE_SUBTITLE_RENDER)) {
+      await this.subtitleUpdate
+      await Promise.all(this.subtitleSlots.map(slot => this.releaseSubtitle(slot)))
+      await Promise.all(this.subtitleSources.map(source => this.closeSubtitleRendition(source)))
+    }
     if (this.VideoRenderThread) {
       await this.VideoRenderThread.unregisterTask(this.taskId)
     }
@@ -3434,9 +3564,6 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subTaskId) {
         await AVPlayer.DemuxerThread.unregisterTask(this.subTaskId)
       }
-      if ((defined(ENABLE_PROTOCOL_DASH) || defined(ENABLE_PROTOCOL_HLS)) && this.subtitleTaskId) {
-        await AVPlayer.DemuxerThread.unregisterTask(this.subtitleTaskId)
-      }
       await AVPlayer.DemuxerThread.unregisterTask(this.taskId)
     }
 
@@ -3451,11 +3578,6 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     for (let i = 0; i < this.externalSubtitleTasks.length; i++) {
       await AVPlayer.DemuxerThread.unregisterTask(this.externalSubtitleTasks[i].taskId)
       await AVPlayer.IOThread.unregisterTask(this.externalSubtitleTasks[i].taskId)
-    }
-
-    if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-      this.subtitleRender.destroy()
-      this.subtitleRender = null
     }
 
     if (this.gainNode) {
@@ -3496,8 +3618,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
     this.selectedAudioStream = null
     this.selectedVideoStream = null
-    this.selectedSubtitleStream = null
-    this.lastSelectedInnerSubtitleStreamIndex = -1
+    this.subtitleSources.length = 0
+    this.subtitleSlots = [{ delay: 0 }, { delay: 0 }]
     this.source = null
     this.ext = ''
     this.subTaskId = ''
@@ -3781,63 +3903,46 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * 
    * @param delay 
    */
-  public setSubtitleDelay(delay: int32) {
-    if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender && this.getSubtitleDelay() !== delay) {
-      this.subtitleRender.setDelay(static_cast<int64>(delay))
-
-      logger.info(`set subtitle delay ${delay}`)
-
-      this.fire(eventType.SUBTITLE_DELAY_CHANGE, [delay])
+  public setSubtitleDelay(delay: int32, index: SubtitleSlot = 0) {
+    const slot = this.subtitleSlots[index]
+    if (!defined(ENABLE_SUBTITLE_RENDER) || slot.delay === delay || !Number.isSafeInteger(delay)) return
+    slot.delay = delay
+    slot.render?.setDelay(static_cast<int64>(delay))
+    this.fire(eventType.SUBTITLE_DELAY_CHANGE, [delay, index])
+    if (slot.render) {
+      const render = slot.render
+      this.updateSubtitles(async () => {
+        if (render !== slot.render || slot.delay !== delay) return
+        await render.beforeSeek()
+        try {
+          await this.positionSubtitle(slot.source, this.currentTime - render.getDelay())
+        }
+        finally {
+          render.start()
+        }
+      }).catch(() => logger.warn('Failed to refresh subtitle delay'))
     }
   }
 
-  /**
-   * 获取字幕延时（毫秒）
-   * 
-   * @returns 
-   */
-  public getSubtitleDelay() {
-    if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-      return static_cast<int32>(this.subtitleRender.getDelay())
-    }
-    return 0
+  public getSubtitleDelay(slot: SubtitleSlot = 0) {
+    return this.subtitleSlots[slot].delay
   }
 
-  /**
-   * 设置是否开启字幕显示
-   * 
-   * @param enable 
-   */
-  public setSubtitleEnable(enable: boolean) {
-    const request = ++this.subtitleUpdateId
-    if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender && this.selectedSubtitleStream) {
-      const render = this.subtitleRender
-      const stream = this.selectedSubtitleStream
-      render.setEnabled(enable)
-      if (enable) {
-        const current = () => this.subtitleUpdateId === request && this.subtitleRender === render
-          && this.selectedSubtitleStream === stream && this.status !== AVPlayerStatus.DESTROYING && this.status !== AVPlayerStatus.DESTROYED
-        const update = this.subtitleUpdate.then(async () => {
-          if (!current()) return
-          const external = this.externalSubtitleTasks.find(task => task.streamId === stream.id)
-          if (external) {
-            const time = this.currentTime - render.getDelay()
-            await render.beforeSeek()
-            await AVPlayer.DemuxerThread.seek(external.taskId, time < 0n ? 0n : time, AVSeekFlags.FRAME)
-            if (current()) {
-              render.start()
-            }
-          }
-          else {
-            // Seeking the shared media demuxer also resets and restarts the subtitle stream.
-            await this.seek(this.currentTime)
-          }
-        })
-        this.subtitleUpdate = update.catch(() => {})
-        return update
-      }
-    }
-    return Promise.resolve()
+  /** Disabling a slot releases its demux port. Its remembered selection
+   * can be enabled again unless the other slot now owns that stream. */
+  public setSubtitleEnable(enable: boolean, index: SubtitleSlot = 0) {
+    return this.updateSubtitles(async () => {
+      if (!defined(ENABLE_SUBTITLE_RENDER)) return
+      const slot = this.subtitleSlots[index]
+      if (!enable) await this.releaseSubtitle(slot)
+      else if (slot.source && !slot.render) await this.attachSubtitle(slot.source, index)
+    })
+  }
+
+  public swapSubtitles() {
+    return this.updateSubtitles(async () => {
+      this.subtitleSlots.reverse()
+    })
   }
 
   /**
@@ -3901,8 +4006,14 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * 
    * @returns 
    */
-  public async getSubtitleList() {
-    return AVPlayer.IOThread?.getSubtitleList(this.taskId)
+  public async getSubtitleList(slot: SubtitleSlot = 0) {
+    const list = this.subtitleSources.filter(source => source.kind === 'rendition')
+    if (!list.length) return AVPlayer.IOThread?.getSubtitleList(this.taskId)
+    const source = this.subtitleSlots[slot].source ?? list.find(item => item.taskId === this.subtitleTaskId)
+    return {
+      list: list.map(item => ({ lang: item.language, codec: item.title })),
+      selectedIndex: source?.kind === 'rendition' ? source.index : -1
+    }
   }
 
   /**
@@ -3938,7 +4049,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @returns 
    */
   public hasSubtitle() {
-    return !!this.selectedSubtitleStream
+    return this.subtitleSlots.some(slot => !!slot.source)
   }
 
   /**
@@ -4168,8 +4279,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         logger.info(`changed selected video stream, from ${this.selectedVideoStream.id} to ${stream.id}, taskId: ${this.taskId}`)
         this.selectedVideoStream = stream
 
-        if (defined(ENABLE_SUBTITLE_RENDER) && this.subtitleRender) {
-          this.subtitleRender.updateVideoResolution(stream.codecpar.width, stream.codecpar.height)
+        if (defined(ENABLE_SUBTITLE_RENDER)) {
+          this.subtitleSlots.forEach(slot => slot.render?.updateVideoResolution(stream.codecpar.width, stream.codecpar.height))
         }
 
         this.status = this.lastStatus
@@ -4343,90 +4454,19 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @param id 流 id，dash 和 hls 传 getSubtitleList 列表中的 index
    * @returns 
    */
-  public async selectSubtitle(id: number) {
-    if (defined(ENABLE_SUBTITLE_RENDER)) {
-      if (defined(ENABLE_PROTOCOL_HLS) && this.isHls() || defined(ENABLE_PROTOCOL_DASH) && this.isDash()) {
-        logger.info(`call IOThread selectSubtitle, index: ${id}, taskId: ${this.taskId}`)
-
-        if (this.status === AVPlayerStatus.CHANGING) {
-          logger.warn(`player is changing now, taskId: ${this.taskId}`)
-          return
-        }
-
-        const { selectedIndex } = await AVPlayer.IOThread.getSubtitleList(this.taskId)
-        this.lastStatus = this.status
-        this.status = AVPlayerStatus.CHANGING
-        this.fire(eventType.CHANGING, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, id, selectedIndex])
-
-        await this.subtitleRender?.beforeSeek()
-        await AVPlayer.IOThread.selectSubtitle(this.taskId, id)
-        if (this.subtitleTaskId) {
-          await AVPlayer.DemuxerThread.seek(this.subtitleTaskId, this.currentTime, AVSeekFlags.TIMESTAMP)
-        }
-        if (this.subtitleRender) {
-          this.subtitleRender.start()
-        }
-        this.status = this.lastStatus
-        this.fire(eventType.CHANGED, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, id, selectedIndex])
-      }
-      else {
-        const stream = this.formatContext.streams.find((stream) => stream.id === id)
-        if (this.selectedSubtitleStream && stream && stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE
-          && stream !== this.selectedSubtitleStream && this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType)) {
-          if (this.status === AVPlayerStatus.CHANGING) {
-            logger.warn(`player is changing now, taskId: ${this.taskId}`)
-            return
-          }
-          const lastSelectStreamId = this.selectedSubtitleStream.id
-          this.lastStatus = this.status
-          this.status = AVPlayerStatus.CHANGING
-          this.fire(eventType.CHANGING, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, stream.id, lastSelectStreamId])
-
-          await this.subtitleRender.beforeSeek()
-          this.subtitleRender.reopenDecoder(stream.codecpar)
-
-          const externalTask = this.externalSubtitleTasks.find((task) => {
-            return task.streamId === stream.id
-          })
-          if (externalTask) {
-            this.subtitleRender.setDemuxTask(externalTask.taskId)
-            this.subtitleRender.reset()
-            await AVPlayer.DemuxerThread.seek(externalTask.taskId, this.currentTime, AVSeekFlags.FRAME, stream.index)
-          }
-          else {
-            this.subtitleRender.setDemuxTask(this.taskId)
-            if (this.lastSelectedInnerSubtitleStreamIndex === -1) {
-              await AVPlayer.DemuxerThread.connectStreamTask.transfer(this.subtitleRender.getDemuxerPort(this.taskId))
-                .invoke(this.taskId, stream.index, this.subtitleRender.getDemuxerPort(this.taskId))
-            }
-            else {
-              await AVPlayer.DemuxerThread.changeConnectStream(this.taskId, stream.index, this.lastSelectedInnerSubtitleStreamIndex, false)
-            }
-            const lastExternalTask = this.externalSubtitleTasks.find((task) => {
-              return task.streamId === this.selectedSubtitleStream.id
-            })
-            if (lastExternalTask) {
-              this.subtitleRender.reset()
-            }
-            this.lastSelectedInnerSubtitleStreamIndex = stream.index
-          }
-
-          if (this.subtitleRender) {
-            this.subtitleRender.start()
-          }
-
-          logger.info(`changed selected subtitle stream, from ${this.selectedSubtitleStream.id} to ${stream.id}, taskId: ${this.taskId}`)
-
-          this.selectedSubtitleStream = stream
-
-          this.status = this.lastStatus
-          this.fire(eventType.CHANGED, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, stream.id, lastSelectStreamId])
-        }
-        else {
-          logger.error(`call selectSubtitle failed, id: ${id}, taskId: ${this.taskId}`)
-        }
-      }
-    }
+  public async selectSubtitle(id: number, index: SubtitleSlot = 0) {
+    if (!defined(ENABLE_SUBTITLE_RENDER)) return
+    return this.updateSubtitles(async () => {
+      const slot = this.subtitleSlots[index]
+      const source = this.subtitleSources.find(item => item.id === id)
+        || this.subtitleSources.find(item => item.kind === 'rendition' && item.index === id)
+      if (!source) throw Error('Subtitle stream unavailable')
+      if (slot.source === source && slot.render) return
+      const previous = slot.source?.id ?? -1
+      this.fire(eventType.CHANGING, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, id, previous, index])
+      await this.attachSubtitle(source, index)
+      this.fire(eventType.CHANGED, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, id, previous, index])
+    })
   }
 
   /**

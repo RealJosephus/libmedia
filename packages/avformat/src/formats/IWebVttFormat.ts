@@ -305,6 +305,7 @@ export default class IWebVttFormat extends IFormat {
       const seekTime = avRescaleQ(timestamp, stream.timeBase, AV_MILLI_TIME_BASE_Q)
       await formatContext.ioReader.seek(seekTime, true)
       this.queue.length = 0
+      this.baseTs = 0n
       this.index = 0
       return 0n
     }

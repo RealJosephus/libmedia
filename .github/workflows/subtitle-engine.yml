@@ -1,0 +1,43 @@
+name: Subtitle engine
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/subtitle-engine.yml'
+      - 'packages/av*/src/**'
+      - 'test/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 10.34.9
+      - name: Check packet windows, subtitle timing and cancellation
+        run: node --test test/*subtitle*.test.mjs test/ass-dialogue-buffer.test.mjs test/matroska-ass.test.mjs test/webvtt-block.test.mjs test/prefetch-budget.test.mjs test/hls-segment.test.mjs
+      - name: Build the release player
+        run: |
+          npm ci --ignore-scripts --legacy-peer-deps
+          (cd packages/cheap && pnpm --ignore-workspace install --frozen-lockfile --ignore-scripts)
+          npm run build-avplayer
+      - name: Verify the built player on real media
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          npm install --prefix .browser --ignore-scripts --no-save playwright@1.64.0
+          .browser/node_modules/.bin/playwright install --with-deps chromium
+          node --test test/browser/dual-captions.mjs

@@ -55,6 +55,9 @@ import {
   avMalloc,
   avFree,
   createAVPacket,
+  destroyAVPacket,
+  serializeAVPacket,
+  type AVPacketSerialize,
   getAVPacketData,
   getVideoCodec,
   addAVPacketData,
@@ -114,6 +117,15 @@ export default class IMatroskaFormat extends IFormat {
 
   private context: MatroskaContext
   private seekSubtitles: IndexedSubtitle[] = []
+  private preparedSubtitles = new Map<IndexedSubtitle, Cluster>()
+  private subtitleDelays = new Map<number, bigint>()
+
+  public setSubtitleDelays(delays: [number, number][]) {
+    this.subtitleDelays.clear()
+    for (const [index, delay] of delays) {
+      this.subtitleDelays.set(index, BigInt(delay) * 1000000n / BigInt(this.context.info.timestampScale))
+    }
+  }
   private previewPackets?: Map<string, Uint8Array>
   private videoKeyClusters = new Map<number, Map<int64, int64>>()
 
@@ -1075,7 +1087,9 @@ export default class IMatroskaFormat extends IFormat {
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
     while (this.seekSubtitles.length) {
       const cue = this.seekSubtitles.shift()
-      if (await this.readIndexedSubtitle(formatContext, avpacket, cue) === 0) return 0
+      const cluster = this.preparedSubtitles.get(cue) || await this.readIndexedSubtitle(formatContext, cue)
+      this.preparedSubtitles.delete(cue)
+      if (cluster && await this.parseBlock(formatContext, avpacket, cluster, cue) === 0) return 0
     }
 
     const now = formatContext.ioReader.getPos()
@@ -1166,37 +1180,125 @@ export default class IMatroskaFormat extends IFormat {
     return 0
   }
 
-  private async readIndexedSubtitle(formatContext: AVIFormatContext, packet: pointer<AVPacket>, cue: IndexedSubtitle) {
+  private async readIndexedSubtitle(formatContext: AVIFormatContext, cue: IndexedSubtitle): Promise<Cluster> {
     const io = formatContext.ioReader, resume = io.getPos()
     try {
       await io.seek(this.context.segmentStart + cue.cluster)
-      if (await readEbmlId(formatContext, this.context.header.maxIdLength) !== EBMLId.CLUSTER) return errorType.EAGAIN
+      if (await readEbmlId(formatContext, this.context.header.maxIdLength) !== EBMLId.CLUSTER) return null
       const size = await readVInt64(io, 8)
       const start = io.getPos()
-      if (cue.relative < 0n || cue.relative >= size) return errorType.EAGAIN
+      if (cue.relative < 0n || cue.relative >= size) return null
       await io.seek(start + cue.relative)
       const id = await readEbmlId(formatContext, this.context.header.maxIdLength)
       const length = await readVInt64(io, 8)
-      if (length <= 0n || length > 0x7fffffffn || io.getPos() + length > start + size) return errorType.EAGAIN
+      if (length <= 0n || length > 4n * 1024n * 1024n || io.getPos() + length > start + size) return null
       const cluster: Cluster = { timeCode: 0n, pos: start, block: { pos: -1n, size: -1n }, blockGroup: { block: null } }
       if (id === EBMLId.BLOCK_GROUP) {
         await parseEbmlSyntax(formatContext, length, EbmlSyntaxBlockGroup, cluster.blockGroup)
-        if (!cluster.blockGroup.block?.data) return errorType.EAGAIN
+        if (!cluster.blockGroup.block?.data) return null
       }
       else if (id === EBMLId.SIMPLE_BLOCK) {
         cluster.block = { pos: io.getPos(), size: length, data: await io.readBuffer(static_cast<int32>(length)) }
       }
-      else return errorType.EAGAIN
-      return await this.parseBlock(formatContext, packet, cluster, cue)
+      else return null
+      return cluster
     }
     catch (error) {
       if (io.flags & IOFlags.ABORT) throw error
       logger.warn('ignoring an unreadable subtitle cue position')
-      return errorType.EAGAIN
+      return null
     }
     finally {
       await io.seek(resume)
     }
+  }
+
+  // A timestamp index cannot tell whether a presentation reuses an older
+  // palette/object. Probe backwards to the acquisition point and replay the
+  // actual indexed blocks in decode order, without re-reading their ranges.
+  private async restoreSubtitleHistory(formatContext: AVIFormatContext, plan: ReturnType<typeof subtitlesAtSeek>) {
+    const restored: IndexedSubtitle[] = []
+    let remaining = 16 * 1024 * 1024
+    for (const [number, history] of plan.history) {
+      const track = this.context.tracks.entry.find(item => item.number === number)
+      const packets: IndexedSubtitle[] = []
+      for (let i = history.length - 1; i >= 0 && remaining > 0; i--) {
+        const cue = history[i]
+        if (cue.cluster >= plan.cluster) continue
+        const cluster = await this.readIndexedSubtitle(formatContext, cue)
+        if (!cluster) continue
+        const data = cluster.block?.data || cluster.blockGroup.block?.data
+        if (!data?.length || data.length > remaining) break
+        remaining -= data.length
+        this.preparedSubtitles.set(cue, cluster)
+        packets.push(cue)
+        const width = Math.clz32(data[0]) - 23
+        if (width < 1 || width > 8) break
+        let pos = width + 3
+        if (track.codecId === 'S_HDMV/PGS') {
+          if (data[pos] === 0x16 && data[pos + 10] & 0x80) break
+        }
+        else {
+          if (data[pos] === 0x20) pos += 2
+          if (data[pos] === 0x0f && data[pos + 1] === 0x10 && data[pos + 7] & 0x0c) break
+        }
+      }
+      restored.push(...packets.reverse())
+    }
+    const missing = plan.blocks.filter(block => !restored.some(previous => previous.cluster === block.cluster
+      && previous.relative === block.relative && previous.track === block.track))
+    return restored.concat(missing)
+  }
+
+  /** A delay change can move the requested cue to before the most recent
+   * media seek. Revisit only that track's indexed blocks and restore the
+   * reader position, packet queue and media timestamps before returning. */
+  public async readSubtitleWindow(formatContext: AVIFormatContext, index: number, fromMs: bigint, toMs: bigint) {
+    const packets: AVPacketSerialize[] = []
+    const stream = formatContext.streams[index]
+    const cues = this.context.cues?.entry
+    if (!cues?.length || stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return packets
+    const track = stream.privData as TrackEntry
+    const id = track.number
+    const stateful = track.codecId === 'S_HDMV/PGS' || track.codecId === 'S_DVBSUB'
+    const scale = BigInt(this.context.info.timestampScale)
+    const target = toMs * 1000000n / scale
+    const offset = (toMs - fromMs) * 1000000n / scale
+    const plan = subtitlesAtSeek(cues, new Set([id]), target, 0x7fffffffffffffffn,
+      new Set(stateful || track.codecId === 'S_VOBSUB' ? [id] : []),
+      new Map([[id, offset]]), new Set(stateful ? [id] : []))
+    const blocks = await this.restoreSubtitleHistory(formatContext, plan)
+    const maxPts = this.context.maxPts
+    let bytes = 0
+    try {
+      for (const cue of blocks) {
+        if (bytes >= 16 * 1024 * 1024 || packets.length >= 8192) break
+        const cluster = this.preparedSubtitles.get(cue) || await this.readIndexedSubtitle(formatContext, cue)
+        if (!cluster) continue
+        const packet = createAVPacket()
+        const previous = formatContext.interval.packetBuffer.length
+        try {
+          if (await this.parseBlock(formatContext, packet, cluster, cue) === 0) {
+            packets.push(serializeAVPacket(packet))
+            bytes += packet.size
+            for (let i = previous; i < formatContext.interval.packetBuffer.length; i++) {
+              const next = formatContext.interval.packetBuffer[i]
+              packets.push(serializeAVPacket(next))
+              bytes += next.size
+            }
+          }
+        }
+        finally {
+          destroyAVPacket(packet)
+          formatContext.interval.packetBuffer.splice(previous).forEach(item => destroyAVPacket(item))
+        }
+      }
+    }
+    finally {
+      this.context.maxPts = maxPts
+      blocks.forEach(cue => this.preparedSubtitles.delete(cue))
+    }
+    return packets
   }
 
   private async syncTopLevelElement(formatContext: AVIFormatContext, analyzeCount: int32 = 3) {
@@ -1281,6 +1383,7 @@ export default class IMatroskaFormat extends IFormat {
 
     const now = formatContext.ioReader.getPos()
     this.seekSubtitles.length = 0
+    this.preparedSubtitles.clear()
 
     if (flags & AVSeekFlags.BYTE) {
       await formatContext.ioReader.seek(timestamp)
@@ -1366,10 +1469,18 @@ export default class IMatroskaFormat extends IFormat {
       const tracks = this.context.tracks?.entry.filter(t => t.type === MATROSKATrackType.SUBTITLE)
       if (tracks?.length && this.context.cues?.entry.length) {
         const target = pts * 1000n / static_cast<int64>(this.context.info.timestampScale)
-        const bitmaps = tracks.filter(t => t.codecId === 'S_HDMV/PGS' || t.codecId === 'S_VOBSUB')
+        const bitmaps = tracks.filter(t => t.codecId === 'S_HDMV/PGS' || t.codecId === 'S_VOBSUB' || t.codecId === 'S_DVBSUB')
+        const delays = new Map<number, bigint>()
+        for (const subtitle of formatContext.streams) {
+          if (subtitle.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) continue
+          const track = subtitle.privData as TrackEntry
+          if (this.subtitleDelays.has(subtitle.index)) delays.set(track.number, this.subtitleDelays.get(subtitle.index))
+        }
+        const dependent = bitmaps.filter(track => track.codecId !== 'S_VOBSUB'
+          && (!this.subtitleDelays.size || delays.has(track.number)))
         const seek = subtitlesAtSeek(this.context.cues.entry, new Set(tracks.map(t => t.number)), target,
-          pos - this.context.segmentStart, new Set(bitmaps.map(t => t.number)))
-        this.seekSubtitles = seek.blocks
+          pos - this.context.segmentStart, new Set(bitmaps.map(t => t.number)), delays, new Set(dependent.map(t => t.number)))
+        this.seekSubtitles = await this.restoreSubtitleHistory(formatContext, seek)
         pos = seek.cluster + this.context.segmentStart
       }
       await formatContext.ioReader.seek(pos)

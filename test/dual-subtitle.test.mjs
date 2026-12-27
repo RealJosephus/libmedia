@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import TextSubtitleBuffer from '../packages/avplayer/src/subtitle/TextSubtitleBuffer.ts'
+import AssDialogueBuffer from '../packages/avplayer/src/subtitle/AssDialogueBuffer.ts'
+import BitmapSubtitleBuffer from '../packages/avplayer/src/subtitle/BitmapSubtitleBuffer.ts'
+import SubtitlePacketHistory from '../packages/avpipeline/src/SubtitlePacketHistory.ts'
+import { subtitlesAtSeek } from '../packages/avformat/src/formats/matroska/subtitleCues.ts'
+
+test('two delayed cue windows preserve overlapping text, markup and stable membership between frames', () => {
+  const first = new TextSubtitleBuffer(), second = new TextSubtitleBuffer()
+  first.append(1000n, 9000n, 'open', false, 0n)
+  first.append(1200n, 800n, 'short', false, 0n)
+  second.append(1500n, 2400n, '<b>subtitle</b>', true, 0n)
+  const visible = first.read(1100, 100)
+  assert.deepEqual(visible.map(cue => cue.text), ['open', 'short'])
+  assert.equal(first.read(1450, 100), visible)
+  assert.deepEqual(second.read(1450), [])
+  assert.deepEqual(second.read(1500), [{ start: 1500, end: 3900, text: '<b>subtitle</b>', webvtt: true }])
+  assert.deepEqual(first.read(2000).map(cue => cue.text), ['open'])
+  assert.deepEqual(first.read(1100, 100), visible)
+  first.reset()
+  assert.deepEqual(first.read(1450), [])
+  assert.equal(second.read(3899).length, 1)
+  assert.equal(second.read(3900).length, 0)
+})
+
+test('replacing one renderer invalidates its cursor even when both previously read one packet', () => {
+  const a = new AssDialogueBuffer(), b = new AssDialogueBuffer()
+  a.reset('regular')
+  b.reset('bold')
+  a.append('line1', 3000n, 0n)
+  b.append('line2', 3000n, 0n)
+  const previous = a.read(-1, 0)
+  assert.equal(b.read(previous.generation, previous.count).header, 'bold')
+  const first = new BitmapSubtitleBuffer(), second = new BitmapSubtitleBuffer()
+  first.open('pgs')
+  second.open('dvb', Uint8Array.of(0, 7, 0, 8))
+  second.append(1200n, 0n, Uint8Array.of(0x20, 0, 0x0f))
+  const frame = second.read(first.read(-1).generation)
+  assert.deepEqual(frame.header, Uint8Array.of(0, 7, 0, 8))
+  assert.equal(frame.format, 'dvb')
+  assert.equal(frame.packets[0].time, 1200)
+})
+
+test('joining an existing media demux preserves independent bitmap epochs and future text', () => {
+  const cache = new SubtitlePacketHistory()
+  const put = (streamIndex, time, data, duration = 0) => {
+    cache.append({ streamIndex, time, data: Uint8Array.from(data), sideData: [] }, BigInt(time), BigInt(duration))
+  }
+  const epoch = [0x16, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0x80]
+  put(1, 0, epoch)
+  put(2, 0, [1], 12000)
+  put(2, 1000, [2], 500)
+  put(1, 2000, epoch)
+  put(3, 2500, [0x20, 0, 0x0f, 0x10, 0, 1, 0, 2, 0, 4])
+  put(1, 3000, [0x16])
+  put(3, 3500, [0x0f, 0x10])
+  put(2, 8000, [3], 500)
+  put(1, 9000, epoch)
+  const times = (stream, format) => cache.replay(stream, 4000n, format).map(packet => packet.time)
+  assert.deepEqual(times(1, 'pgs'), [2000, 3000, 9000])
+  assert.deepEqual(times(2, 'text'), [0, 8000])
+  assert.deepEqual(times(3, 'dvb'), [2500, 3500])
+  cache.clear()
+  assert.deepEqual(times(2, 'text'), [])
+  const bounded = new SubtitlePacketHistory(2)
+  for (const n of [1, 2, 3]) bounded.append({ streamIndex: 1, data: Uint8Array.of(n), sideData: [] }, 0n, 50n)
+  assert.deepEqual(bounded.replay(1, 0n, 'text').map(item => item.data[0]), [2, 3])
+})
+
+test('delayed Matroska cues span the selected keyframe independently of the bitmap acquisition chain', () => {
+  const cues = [
+    { time: 0n, pos: [{ track: 1, pos: 100n, relative: 1n, duration: 6000n }, { track: 2, pos: 100n, relative: 80n }] },
+    { time: 6000n, pos: [{ track: 1, pos: 150n, relative: 2n, duration: 1200n }] },
+    { time: 6500n, pos: [{ track: 2, pos: 160n, relative: 2n }] },
+    { time: 7000n, pos: [{ track: 1, pos: 200n, relative: 3n }] }
+  ]
+  const plan = subtitlesAtSeek(cues, new Set([1, 2]), 8000n, 200n, new Set([2]), new Map([[1, 2500n]]), new Set([2]))
+  assert.deepEqual(plan.blocks.filter(block => block.track === 1).map(block => block.time), [0n, 6000n])
+  assert.deepEqual(plan.history.get(2).map(block => block.time), [0n, 6500n])
+  assert.equal(plan.cluster, 200n)
+})
