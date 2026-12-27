@@ -192,6 +192,56 @@ test('pre-play seek delivers each compressed Matroska cue once, including a dela
     await page.evaluate(() => player.destroy())
   })
 
+test('Matroska can reopen a delayed subtitle after the demuxer reads to EOF', { timeout: 45000 }, async t => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.goto(origin)
+  await page.evaluate(async () => {
+    const bytes = new Uint8Array(await (await fetch('/movie.mkv')).arrayBuffer())
+    let position = 0
+    const input = window.input = new class extends AVPlayer.IOLoader.CustomIOLoader {
+      restores = 0
+      get ext() { return 'mkv' }
+      get flags() { return 1 | 4 }
+      get minBuffer() { return 24 }
+      async open() { return 0 }
+      async size() { return BigInt(bytes.length) }
+      async stop() {}
+      async seek(offset) {
+        position = Number(offset)
+        if (position === bytes.length) this.restores++
+        return 0
+      }
+      async read(output) {
+        if (position === bytes.length) return -(1 << 20)
+        const chunk = bytes.subarray(position, position + output.length)
+        output.set(chunk)
+        position += chunk.length
+        return chunk.length
+      }
+    }()
+    const player = window.player = new AVPlayer({
+      container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+      checkUseMSE: () => true, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+    })
+    await player.load(input, { isLive: false })
+    if (await player.seek(10400n) < 0n) throw Error('pre-play seek failed')
+    await player.play({ video: true, audio: false, subtitle: false, preferMSE: true })
+  })
+  await page.waitForFunction(() => Number(player.currentTime) >= 10400)
+  await page.evaluate(async () => {
+    await player.pause()
+    input.restores = 0
+    player.setSubtitleDelay(3200)
+    await player.selectSubtitle(player.getSubtitleStreams()[0].id)
+    player.delegateText(true)
+  })
+  await page.waitForFunction(() => player.readTextSubtitles(0, 10400).some(cue => cue.text === 'en 2'))
+  assert.ok(await page.evaluate(() => input.restores > 0), 'the cue lookup restored the end of the source')
+  await page.evaluate(() => player.destroy())
+  assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 0)
+})
+
 test('missing default HLS captions leave the video and the selected second rendition usable',
   { timeout: 75000 }, async t => {
     const page = await browser.newPage()
@@ -417,6 +467,29 @@ for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3
       const seek = ms => page.evaluate(async ms => { if (await player.seek(BigInt(ms)) < 0n) throw Error('seek failed') }, ms)
       await expectPair('en 0', 'fr 0')
       if (file === 'movie.mkv') {
+        // Hold the real demuxer port for the third track. A worker can report
+        // the failed second connection as a numeric result instead of throwing.
+        // Neither live lane may be retired in favor of a disconnected port.
+        const conflict = await page.evaluate(async () => {
+          const styled = player.getSubtitleStreams().find(track => track.styledSubtitle)
+          const channel = new MessageChannel()
+          const demux = AVPlayer.DemuxerThread
+          const held = await demux.connectStreamTask.transfer(channel.port1)
+            .invoke(player.taskId, styled.index, channel.port1, player.currentTime)
+          if (held !== true) throw Error('Could not reserve the subtitle port')
+          try {
+            let rejected = false
+            try { await player.selectSubtitle(styled.id) }
+            catch { rejected = true }
+            return { rejected, tracks: [0, 1].map(slot => player.getSelectedSubtitleStreamId(slot)) }
+          }
+          finally {
+            await demux.disconnectSubtitle(player.taskId, styled.index)
+            channel.port2.close()
+          }
+        })
+        assert.deepEqual(conflict, { rejected: true, tracks: [tracks[0].id, tracks[1].id] })
+        await expectPair('en 0', 'fr 0')
         const recovery = await page.evaluate(async () => {
           const before = player.getStatus()
           const fail = () => { throw Error('interrupted during seek') }

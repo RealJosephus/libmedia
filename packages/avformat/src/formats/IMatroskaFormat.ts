@@ -1259,7 +1259,9 @@ export default class IMatroskaFormat extends IFormat {
       return null
     }
     finally {
-      await io.seek(resume)
+      // Read-ahead may already have reached EOF. Restoring that cursor is
+      // valid, but eagerly filling it would discard the cue we just read.
+      await io.seek(resume, false, false)
     }
   }
 
@@ -1542,7 +1544,7 @@ export default class IMatroskaFormat extends IFormat {
       return now
     }
     else if (formatContext.ioReader.getPos() !== now) {
-      await formatContext.ioReader.seek(now)
+      await formatContext.ioReader.seek(now, false, false)
     }
 
     return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)

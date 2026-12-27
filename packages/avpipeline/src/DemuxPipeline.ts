@@ -770,11 +770,11 @@ export default class DemuxPipeline extends Pipeline {
     task.streamIndexFlush.delete(index)
   }
 
-  public async replaySubtitle(taskId: string, index: number, position: bigint) {
+  public async replaySubtitle(taskId: string, index: number, position: bigint): Promise<boolean> {
     const task = this.tasks.get(taskId)
-    if (!task?.cacheAVPackets.has(index)) return
+    if (!task?.cacheAVPackets.has(index)) return false
     const stream = task.formatContext.streams[index]
-    if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return
+    if (stream?.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return false
     const codec = stream.codecpar.codecId
     const format = codec === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE ? 'pgs'
       : codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE ? 'dvb'
@@ -782,7 +782,7 @@ export default class DemuxPipeline extends Pipeline {
     const avi = task.realFormat === AVFormat.AVI && codec === AVCodecID.AV_CODEC_ID_XSUB
     const restore = task.lastSubtitleSeek > 0n && (avi || task.realFormat === AVFormat.MATROSKA
       && (position < task.lastSubtitleSeek || format === 'pgs' || format === 'dvb'))
-    if (!task.subtitleHistory && !restore) return
+    if (!task.subtitleHistory && !restore) return true
     const running = restore && task.loop?.isStarted()
     if (running) await task.loop.stopBeforeNextTick()
     try {
@@ -795,15 +795,20 @@ export default class DemuxPipeline extends Pipeline {
         replay.unshift(...missing.filter(packet => !seen.has(packet.pos + '/' + packet.pts)))
       }
       task.subtitleReplay.set(index, replay)
+      return true
     }
     finally {
       if (running && !task.demuxEnded) task.loop.start()
     }
   }
 
-  public async connectStreamTask(taskId: string, streamIndex: number, port: MessagePort, position?: bigint) {
+  public async connectStreamTask(taskId: string, streamIndex: number, port: MessagePort, position?: bigint): Promise<boolean> {
     const task = this.tasks.get(taskId)
     if (task) {
+      if (position != null && task.formatContext.streams[streamIndex]?.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+        port.close()
+        return false
+      }
       if (position != null && task.rightIPCPorts.has(streamIndex)) {
         port.close()
         throw Error('Subtitle stream is already connected')
@@ -875,7 +880,7 @@ export default class DemuxPipeline extends Pipeline {
       task.rightIPCPorts.set(streamIndex, ipcPort)
       if (position != null) {
         try {
-          await this.replaySubtitle(taskId, streamIndex, position)
+          if (!await this.replaySubtitle(taskId, streamIndex, position)) throw Error('Subtitle stream unavailable')
         }
         catch (error) {
           await this.disconnectSubtitle(taskId, streamIndex)
@@ -884,9 +889,12 @@ export default class DemuxPipeline extends Pipeline {
       }
 
       logger.debug(`connect stream ${streamIndex}, taskId: ${task.taskId}`)
+      return task.rightIPCPorts.get(streamIndex) === ipcPort
     }
     else {
+      port.close()
       logger.fatal('task not found')
+      return false
     }
   }
 

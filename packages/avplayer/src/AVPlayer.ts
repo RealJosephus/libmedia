@@ -1592,7 +1592,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
   private async positionSubtitle(source: SubtitleSource, position: bigint) {
     if (source.kind === 'embedded' || source.kind === 'rendition' && this.isLive_) {
-      await AVPlayer.DemuxerThread.replaySubtitle(source.taskId, source.stream.index, position)
+      if (await AVPlayer.DemuxerThread.replaySubtitle(source.taskId, source.stream.index, position) !== true) {
+        throw Error('Cannot replay subtitle stream')
+      }
     }
     else if (source.kind === 'external' || !this.isLive_) {
       const flags = source.kind === 'external' ? AVSeekFlags.FRAME : AVSeekFlags.TIMESTAMP
@@ -1638,7 +1640,10 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       render.setDelay(static_cast<int64>(slot.delay))
       const position = (this.seekedTimestamp >= 0n ? this.seekedTimestamp : this.currentTime) - render.getDelay() - render.getPreroll()
       const port = render.getDemuxerPort(taskId)
-      await AVPlayer.DemuxerThread.connectStreamTask.transfer(port).invoke(taskId, stream.index, port, position)
+      // Worker exceptions can arrive as numeric error codes. Never install a
+      // renderer on a discarded port: neither pull nor cancelPull could finish.
+      const ready = await AVPlayer.DemuxerThread.connectStreamTask.transfer(port).invoke(taskId, stream.index, port, position)
+      if (ready !== true) throw Error('Cannot connect subtitle stream')
       connected = true
       if (source.kind !== 'embedded') {
         if (source.running || position > 0n) await this.positionSubtitle(source, position)
