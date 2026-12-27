@@ -71,9 +71,13 @@ export default class WebGPUDefault16Render extends WebGPUDefaultRender {
     this.hdrMetadata.multiplier = 1.0
   }
 
-  private generateFragmentSource(descriptor: AVPixelFormatDescriptor, colorTransformOptions: ColorTransformOptions) {
+  private generateFragmentSource(
+    descriptor: AVPixelFormatDescriptor,
+    colorTransformOptions: ColorTransformOptions,
+    width: number
+  ) {
 
-    function generateSampleFnCode(name: string, channel: string, shift: number, max: number) {
+    function generateSampleFnCode(name: string, planeWidth: number, channel: string, shift: number, max: number) {
       let p00 = `textureLoad(tex, clamp(base, vec2<i32>(0), maxCoord), 0).${channel}`
       let p10 = `textureLoad(tex, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), maxCoord), 0).${channel}`
       let p01 = `textureLoad(tex, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), maxCoord), 0).${channel}`
@@ -93,13 +97,14 @@ export default class WebGPUDefault16Render extends WebGPUDefaultRender {
 
       return `
         fn sampleR16${name.toLocaleUpperCase()}(tex: texture_2d<u32>, uv: vec2<f32>) -> f32 {
-          let size = vec2<f32>(textureDimensions(tex));
-          let coord = uv * size - 0.5;
+          // Vertex UVs include the luma stride. Chroma may have independent padding.
+          let span = f32(textureDimensions(yTexture).x) * f32(${planeWidth}) / f32(${width});
+          let coord = uv * vec2<f32>(span, f32(textureDimensions(tex).y)) - 0.5;
 
           let base = vec2<i32>(floor(coord));
           let f = fract(coord);
 
-          let maxCoord = vec2<i32>(textureDimensions(tex)) - 1;
+          let maxCoord = vec2<i32>(${planeWidth}, vec2<i32>(textureDimensions(tex)).y) - 1;
 
           let p00 = ${p00};
           let p10 = ${p10};
@@ -128,15 +133,15 @@ export default class WebGPUDefault16Render extends WebGPUDefaultRender {
       maxes[i] = (1 << com.depth) - 1
     })
 
-    let ySampleFn = generateSampleFnCode('y', channelMap[descriptor.comp[0].offset / bytes[0]], shifts[0], maxes[0])
+    let ySampleFn = generateSampleFnCode('y', width, channelMap[descriptor.comp[0].offset / bytes[0]], shifts[0], maxes[0])
     let uSampleFn = descriptor.comp[1]
-      ? generateSampleFnCode('u', channelMap[descriptor.comp[1].offset / bytes[1]], shifts[1], maxes[1])
+      ? generateSampleFnCode('u', Math.ceil(width / (1 << descriptor.log2ChromaW)), channelMap[descriptor.comp[1].offset / bytes[1]], shifts[1], maxes[1])
       : ''
     let vSampleFn = descriptor.comp[2]
-      ? generateSampleFnCode('v', channelMap[descriptor.comp[2].offset / bytes[2]], shifts[2], maxes[2])
+      ? generateSampleFnCode('v', Math.ceil(width / (1 << descriptor.log2ChromaW)), channelMap[descriptor.comp[2].offset / bytes[2]], shifts[2], maxes[2])
       : ''
     let aSampleFn = (descriptor.flags & AVPixelFormatFlags.ALPHA)
-      ? generateSampleFnCode('a', channelMap[descriptor.comp[descriptor.comp.length - 1].offset / bytes[descriptor.comp.length - 1]], shifts[descriptor.comp.length - 1], maxes[descriptor.comp.length - 1])
+      ? generateSampleFnCode('a', width, channelMap[descriptor.comp[descriptor.comp.length - 1].offset / bytes[descriptor.comp.length - 1]], shifts[descriptor.comp.length - 1], maxes[descriptor.comp.length - 1])
       : ''
 
     let swapFn = descriptor.flags & AVPixelFormatFlags.BIG_ENDIAN
@@ -382,13 +387,13 @@ export default class WebGPUDefault16Render extends WebGPUDefaultRender {
         if (descriptor.comp.length > 2) {
           const isUVPlane = descriptor.comp[1].plane === descriptor.comp[2].plane
           this.uTexture = this.device.createTexture({
-            size: [frame.linesize[plane++] >>> (isUVPlane ? 2 : 1), frame.height >>> descriptor.log2ChromaH],
+            size: [frame.linesize[plane++] >>> (isUVPlane ? 2 : 1), Math.ceil(frame.height / (1 << descriptor.log2ChromaH))],
             usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
             format: isUVPlane ? 'rg16uint' : 'r16uint'
           })
           if (!isUVPlane) {
             this.vTexture = this.device.createTexture({
-              size: [frame.linesize[plane++] >>> 1, frame.height >>> descriptor.log2ChromaH],
+              size: [frame.linesize[plane++] >>> 1, Math.ceil(frame.height / (1 << descriptor.log2ChromaH))],
               usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
               format: 'r16uint'
             })
@@ -455,7 +460,7 @@ export default class WebGPUDefault16Render extends WebGPUDefaultRender {
       this.currentDescriptor = descriptor
       this.currentColorTransformOptions = colorTransformOptions
 
-      this.generateFragmentSource(descriptor, colorTransformOptions)
+      this.generateFragmentSource(descriptor, colorTransformOptions, this.videoWidth)
 
       this.layout()
 
@@ -492,7 +497,7 @@ export default class WebGPUDefault16Render extends WebGPUDefaultRender {
           AVColorRange.AVCOL_RANGE_JPEG
         )
       }
-      this.generateFragmentSource(this.currentDescriptor, this.currentColorTransformOptions)
+      this.generateFragmentSource(this.currentDescriptor, this.currentColorTransformOptions, this.videoWidth)
       const hdrBuffer = mapUint8Array(addressof(this.hdrMetadata), sizeof(HdrMetadata)).slice()
       this.device.queue.writeBuffer(
         this.hdrMetadataBuffer,
