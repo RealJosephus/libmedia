@@ -27,11 +27,11 @@ import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
 import { isFontAttachment, restoreNonFontAttachments } from './matroska/attachmentData'
 import { matroskaAssDialogue, matroskaAssHeader } from './matroska/assDialogue'
-import { decodeSubtitleData, subtitleEncodings } from './matroska/subtitleCompression'
+import { contentEncodings, decodeContentData, mediaBlockLimit, subtitleBlockLimit } from './matroska/subtitleCompression'
 import { subtitlesAtSeek, type IndexedSubtitle } from './matroska/subtitleCues'
 import { webmCue, mapInlineTimes } from './webvtt/cues'
 import writePayload from './webvtt/writePayload'
-import { EBMLId, MATROSKABlockAddIdType, MATROSKALacingMode, MATROSKATrackEncodingComp, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
+import { EBMLId, MATROSKABlockAddIdType, MATROSKALacingMode, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
 import type { Additions, Cluster, ClusterIndex, MatroskaContext, TrackEntry } from './matroska/type'
 import { EbmlSyntaxAttachments, EbmlSyntaxBlockGroup, EbmlSyntaxChapters, EbmlSyntaxCluster, EbmlSyntaxCues, EbmlSyntaxHeadSeek,
   EbmlSyntaxHeader, EbmlSyntaxInfo, EbmlSyntaxTags, EbmlSyntaxTracks, parseEbmlSyntax, readEbmlId, readVInt, readVInt64,
@@ -101,8 +101,7 @@ import {
   logger,
   is,
   object,
-  text,
-  isDef
+  text
 } from '@libmedia/common'
 
 import {
@@ -476,16 +475,6 @@ export default class IMatroskaFormat extends IFormat {
           }
         }
 
-        if (track.encodings) {
-          array.each(track.encodings.entry, (entry) => {
-            if (entry.compression && isDef(entry.compression.algo)) {
-              track.needDecompression = true
-            }
-            if (entry.encryption && isDef(entry.encryption.algo)) {
-              track.needDecryption = true
-            }
-          })
-        }
         if (track.blockAdditionMappings) {
           array.each(track.blockAdditionMappings, (addition) => {
             switch (addition.type) {
@@ -760,11 +749,18 @@ export default class IMatroskaFormat extends IFormat {
     }
 
     for (const track of this.context.tracks?.entry ?? []) {
-      if (track.type !== MATROSKATrackType.SUBTITLE || !track.encodings) continue
-      const entries = subtitleEncodings(track.encodings.entry ?? [])
+      if (!track.encodings) continue
+      const subtitle = track.type === MATROSKATrackType.SUBTITLE
+      const entries = contentEncodings(track.encodings.entry ?? [])
       const data = track.codecPrivate?.data
-      const decoded = entries && data ? await decodeSubtitleData(data, entries, 2) : data
+      const decoded = entries && data
+        ? await decodeContentData(data, entries, 2, subtitle ? subtitleBlockLimit : mediaBlockLimit)
+        : data
       if (!entries || (data && !decoded)) {
+        if (!subtitle) {
+          logger.error(`invalid or unsupported content encoding on Matroska track ${track.number}`)
+          return entries ? errorType.DATA_INVALID : errorType.FORMAT_NOT_SUPPORT
+        }
         // Leave the track number in the demux map, but do not offer a
         // decoder for an unsupported or malformed subtitle encoding.
         track.codecId = ''
@@ -967,10 +963,6 @@ export default class IMatroskaFormat extends IFormat {
     const track = stream.privData as TrackEntry
     const trackTimestampScale = track.timeScale || 1
 
-    if (track.needDecryption) {
-      throw new Error('not support encryption stream')
-    }
-
     // 纳秒时间戳
     const blockTime = cue ? cue.time : cluster.timeCode + static_cast<int64>((timestamp * trackTimestampScale) as double)
     let pts = blockTime * static_cast<int64>(this.context.info.timestampScale)
@@ -989,18 +981,23 @@ export default class IMatroskaFormat extends IFormat {
 
     let blockPts = pts
     const frames: { pos: bigint, data: Uint8Array }[] = []
-    if (track.type === MATROSKATrackType.SUBTITLE && track.needDecompression) {
-      let remaining = 4 * 1024 * 1024
+    if (track.needDecompression) {
+      // Validate and expand the whole lace before publishing any packets.
+      // All frames share one budget, including stripped header bytes.
+      const subtitle = track.type === MATROSKATrackType.SUBTITLE
+      let remaining = subtitle ? subtitleBlockLimit : mediaBlockLimit
+      let available = buffer.length - Number(this.blockReader.getPos() - now)
       for (const size of frameSize) {
         const pos = this.blockReader.getPos()
-        const frame = size > 0 && size <= remaining
-          ? await decodeSubtitleData(this.blockReader.readBuffer(size), track.encodings.entry, 1, remaining)
+        const frame = size >= 0 && size <= remaining && size <= available
+          ? await decodeContentData(this.blockReader.readBuffer(size), track.encodings.entry, 1, remaining)
           : null
-        if (!frame) {
+        if (!frame?.length) {
           this.clearBlock(cluster)
-          return errorType.EAGAIN
+          return subtitle ? errorType.EAGAIN : errorType.DATA_INVALID
         }
         remaining -= frame.length
+        available -= size
         frames.push({ pos, data: frame })
       }
     }
@@ -1008,26 +1005,7 @@ export default class IMatroskaFormat extends IFormat {
     for (let i = 0; i < frameCount; i++) {
       const avpacket = i !== 0 ? createAVPacket() : packet
 
-      let size = frameSize[i]
-      let offset = 0
-      let header: Uint8Array
-
-      if (frames.length) size = frames[i].data.length
-      else if (track.needDecompression) {
-        const compression = track.encodings.entry.find((entry) => {
-          return !!entry.compression
-        })
-        switch (compression.compression.algo) {
-          case MATROSKATrackEncodingComp.HEADER_STRIP:
-            header = compression.compression.settings.data
-            size += header.length
-            offset = header.length
-            break
-          default:
-            logger.fatal(`not support compression stream, algo: ${compression.compression.algo}`)
-        }
-
-      }
+      const size = frames[i]?.data.length ?? frameSize[i]
 
       avpacket.pos = basePos + (frames[i]?.pos ?? this.blockReader.getPos())
       avpacket.streamIndex = stream.index
@@ -1038,11 +1016,8 @@ export default class IMatroskaFormat extends IFormat {
         ? blockPts + static_cast<int64>(Math.round(static_cast<double>(duration) / frameCount * (i + 1)) as double) - pts
         : NOPTS_VALUE_BIGINT
       const data: pointer<uint8> = avMalloc(size)
-      if (header) {
-        memcpyFromUint8Array(data, offset, header)
-      }
       const payload = frames[i]?.data ?? this.blockReader.readBuffer(frameSize[i])
-      memcpyFromUint8Array(data + offset, payload.length, payload)
+      memcpyFromUint8Array(data, payload.length, payload)
 
       addAVPacketData(avpacket, data, size)
 
@@ -1063,7 +1038,10 @@ export default class IMatroskaFormat extends IFormat {
       }
 
       if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO) {
-        avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+        if (stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
+          || (payload[0] === 0x16 && (payload[10] & 0xc0))) {
+          avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+        }
         avpacket.dts = pts
       }
       else {
@@ -1308,10 +1286,10 @@ export default class IMatroskaFormat extends IFormat {
         if (width < 1 || width > 8) break
         if (data[width + 2] & 6) continue // A laced block has additional frame headers.
         const payload = data.subarray(width + 3)
-        const frame = track.needDecompression ? await decodeSubtitleData(payload, track.encodings.entry, 1) : payload
+        const frame = track.needDecompression ? await decodeContentData(payload, track.encodings.entry, 1) : payload
         if (!frame) continue
         if (track.codecId === 'S_HDMV/PGS') {
-          if (frame[0] === 0x16 && frame[10] & 0x80) break
+          if (frame[0] === 0x16 && frame[10] & 0xc0) break
         }
         else {
           const pos = frame[0] === 0x20 ? 2 : 0

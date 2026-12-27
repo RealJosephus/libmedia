@@ -42,13 +42,22 @@ export const enum AVSubtitleType {
    * Formatted text, the ass field must be set by the decoder and is
    * authoritative. pict and text fields may contain approximations.
    */
-  SUBTITLE_ASS
+  SUBTITLE_ASS,
+  SUBTITLE_BITMAP
 }
 
 export interface AVSubtitleRect {
   flags: int32
   type: AVSubtitleType
-  text: string
+  text?: string
+  /** RGBA bitmap and composition coordinates in the authored video canvas. */
+  image?: ImageData
+  x?: int32
+  y?: int32
+  cropX?: int32
+  cropY?: int32
+  cropWidth?: int32
+  cropHeight?: int32
   settings?: string
   identifier?: string
 }
@@ -58,4 +67,6 @@ export interface AVSubtitle {
   duration: int64
   timeBase: AVRational
   rects: AVSubtitleRect[]
+  width?: int32
+  height?: int32
 }

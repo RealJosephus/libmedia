@@ -531,6 +531,15 @@ export default class DemuxPipeline extends Pipeline {
             return errorType.FORMAT_NOT_SUPPORT
           }
           break
+        case AVFormat.PGSSUP:
+          if (defined(ENABLE_DEMUXER_PGSSUP)) {
+            iformat = new (((await import('@libmedia/avformat/IPgsSupFormat')).default))
+          }
+          else {
+            logger.error('pgs sup format not support, maybe you can rebuild avmedia')
+            return errorType.FORMAT_NOT_SUPPORT
+          }
+          break
         case AVFormat.H264:
           if (defined(ENABLE_DEMUXER_H264)) {
             iformat = new (((await import('@libmedia/avformat/IH264Format')).default))(task.formatOptions as IH264FormatOptions)

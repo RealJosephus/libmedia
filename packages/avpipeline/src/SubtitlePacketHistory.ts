@@ -3,8 +3,8 @@ type Entry<T> = { packet: T, start: bigint, duration: bigint, bytes: number }
 
 function acquisition(data: Uint8Array, pgs: boolean) {
   if (pgs) {
-    // A PGS epoch starts with an independent presentation composition.
-    return data[0] === 0x16 && !!(data[10] & 0x80)
+    // Epoch starts and acquisition points both carry a full composition.
+    return data[0] === 0x16 && !!(data[10] & 0xc0)
   }
   let at = data[0] === 0x20 ? 2 : 0
   while (at + 8 <= data.length && data[at] === 0x0f) {

@@ -63,7 +63,8 @@ export const enum AVFormat {
   SUBRIP,
   ASS,
   TTML,
-  DTS
+  DTS,
+  PGSSUP
 }
 
 export const enum IOType {

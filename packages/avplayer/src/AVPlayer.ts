@@ -277,7 +277,8 @@ export interface DRMSystemOptions {
 }
 
 export interface AVPlayerOptions {
-  /** Opt into decoding PGS and VobSub with a host renderer via readBitmapSubtitles. */
+  /** True hands PGS and VobSub to the host via readBitmapSubtitles. False
+   * excludes both. With no override PGS uses the built-in decoder. */
   delegateBitmapSubtitles?: boolean
   /** The host accepts DVB subtitle PES payloads or raw DVB segments. */
   delegateDvbSubtitles?: boolean
@@ -535,7 +536,8 @@ export const AVPlayerSupportedCodecs = [
   AVCodecID.AV_CODEC_ID_SSA,
   AVCodecID.AV_CODEC_ID_TTML,
   AVCodecID.AV_CODEC_ID_MOV_TEXT,
-  AVCodecID.AV_CODEC_ID_TEXT
+  AVCodecID.AV_CODEC_ID_TEXT,
+  AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
 ]
 
 export const AVPlayerMSESupportedCodecs = [
@@ -834,7 +836,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private isCodecIdSupported(codecId: AVCodecID, codecType: AVMediaType, isMSE: boolean = false) {
     if (codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE) return !!this.options.delegateDvbSubtitles
     if (codecId === AVCodecID.AV_CODEC_ID_XSUB) return !!this.options.delegateXsubSubtitles
-    if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE || codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE) {
+    if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE) return this.options.delegateBitmapSubtitles !== false
+    if (codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE) {
       return !!this.options.delegateBitmapSubtitles
     }
     if ((codecId >= AVCodecID.AV_CODEC_ID_FIRST_AUDIO && codecId <= AVCodecID.AV_CODEC_ID_PCM_SGA)
@@ -1619,6 +1622,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     try {
       if (signal.aborted) throw signal.reason
       render = new (await import('./subtitle/SubtitleRender')).default({
+        delegateBitmapSubtitles: this.options.delegateBitmapSubtitles,
         dom: this.canvas || this.video || this.options.container as HTMLDivElement,
         getCurrentTime: () => this.currentTime,
         avpacketList: addressof(this.GlobalData.avpacketList),

@@ -83,7 +83,8 @@ export const Ext2Format: Record<string, AVFormat> = {
   'rtmp': AVFormat.RTMP,
   'avi': AVFormat.AVI,
   'avif': AVFormat.AVIF,
-  'heic': AVFormat.HEIF
+  'heic': AVFormat.HEIF,
+  'sup': AVFormat.PGSSUP
 }
 
 export const Ext2IOLoader: Record<string, IOType> = {
@@ -245,7 +246,8 @@ export const Format2AVFormat: Record<string, AVFormat> = {
   'avi': AVFormat.AVI,
   'h264': AVFormat.H264,
   'h265': AVFormat.HEVC,
-  'h266': AVFormat.VVC
+  'h266': AVFormat.VVC,
+  'pgs_sup': AVFormat.PGSSUP
 }
 
 export const colorRange2AVColorRange: Record<string, AVColorRange> = {
