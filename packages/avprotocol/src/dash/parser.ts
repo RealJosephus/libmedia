@@ -562,7 +562,8 @@ export default function parser(xml: string, url: string) {
       })
       list[i].mediaList.subtitle.forEach((subtitle) => {
         const prev = mediaList.mediaList.subtitle.find((p) => {
-          return subtitle.initSegment && subtitle.initSegment === p.initSegment || subtitle.id === p.id
+          return subtitle.lang === p.lang && (subtitle.id != null ? subtitle.id === p.id
+            : !!subtitle.initSegment && subtitle.initSegment === p.initSegment)
         })
         if (prev) {
           if (prev.mediaSegments?.length && subtitle.mediaSegments?.length) {

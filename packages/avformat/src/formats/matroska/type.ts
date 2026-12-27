@@ -146,6 +146,7 @@ export interface TrackEncodingEncryption {
 }
 
 export interface TrackEncoding {
+  order?: int32
   scope?: int32
   type?: int32
   compression?: TrackEncodingCompression

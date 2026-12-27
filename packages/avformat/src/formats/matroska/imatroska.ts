@@ -355,6 +355,10 @@ export const EbmlSyntaxTrackEncodingEncryption: Partial<Record<EBMLId, EbmlSynta
 }
 
 export const EbmlSyntaxTrackEncoding: Partial<Record<EBMLId, EbmlSyntax<TrackEncoding>>> = {
+  [EBMLId.ENCODING_ORDER]: {
+    type: EbmlType.UINT,
+    filedName: 'order'
+  },
   [EBMLId.ENCODING_SCOPE]: {
     type: EbmlType.UINT,
     filedName: 'scope'

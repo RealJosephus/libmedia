@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { deflateSync } from 'node:zlib'
+import { decodeSubtitleData, subtitleEncodings } from '../packages/avformat/src/formats/matroska/subtitleCompression.ts'
 import TextSubtitleBuffer from '../packages/avplayer/src/subtitle/TextSubtitleBuffer.ts'
 import AssDialogueBuffer from '../packages/avplayer/src/subtitle/AssDialogueBuffer.ts'
 import BitmapSubtitleBuffer from '../packages/avplayer/src/subtitle/BitmapSubtitleBuffer.ts'
@@ -7,6 +9,38 @@ import SubtitlePacketHistory from '../packages/avpipeline/src/SubtitlePacketHist
 import { subtitlesAtSeek } from '../packages/avformat/src/formats/matroska/subtitleCues.ts'
 import { xsubTimes, xsubWindow } from '../packages/avformat/src/formats/avi/xsub.ts'
 import { timestampOffset, mapInlineTimes, mp4Cues, webmCue } from '../packages/avformat/src/formats/webvtt/cues.ts'
+
+test('Matroska seek replays only the missing prefix before the pending and ordinary demux windows', () => {
+  const cues = [
+    { time: 0n, pos: [{ track: 1, pos: 100n, relative: 1n, duration: 2000n }] },
+    { time: 2000n, pos: [{ track: 1, pos: 110n, relative: 2n, duration: 3000n }] },
+    { time: 5000n, pos: [{ track: 1, pos: 120n, relative: 3n, duration: 4000n }] }
+  ]
+  const pending = [{ track: 1, time: 2000n, duration: 3000n, cluster: 110n, relative: 2n }]
+  const plan = subtitlesAtSeek(cues, new Set([1]), 6000n, 120n, new Set(), new Map([[1, 5000n]]), new Set(), pending)
+  assert.deepEqual(plan.blocks.map(cue => cue.time), [0n])
+  const pgs = subtitlesAtSeek(cues, new Set([1]), 6000n, 120n, new Set([1]), new Map(), new Set([1]), pending)
+  assert.deepEqual(pgs.history.get(1).map(cue => cue.time), [0n])
+  assert.deepEqual(pgs.blocks, [])
+})
+
+test('compressed Matroska subtitle blocks honor encoding order, private scope, corruption and expansion limits', async () => {
+  const frame = Buffer.from([0x16, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0x80])
+  const entries = subtitleEncodings([
+    { order: 0, compression: { algo: 3, settings: { data: frame.subarray(0, 3) } } },
+    { order: 2, compression: {} },
+    { order: 1, scope: 2, compression: { algo: 0 } }
+  ])
+  const packed = deflateSync(frame.subarray(3))
+  assert.deepEqual(Buffer.from(await decodeSubtitleData(packed, entries, 1)), frame)
+  assert.equal(Buffer.from(await decodeSubtitleData(deflateSync('palette'), entries, 2)).toString(), 'palette')
+  assert.equal(await decodeSubtitleData(packed.subarray(0, 4), entries, 1), null)
+  assert.equal(await decodeSubtitleData(deflateSync(Buffer.alloc(131072)), entries, 1, 1024), null)
+  assert.equal(subtitleEncodings([{ compression: { algo: 2 } }]), null)
+  assert.equal(subtitleEncodings([{ compression: {} }, { compression: {} }]), null)
+  assert.equal(subtitleEncodings([{ type: 1, encryption: { algo: 5 } }]), null)
+  assert.deepEqual(Buffer.from(await decodeSubtitleData(packed, entries, 1)), frame)
+})
 
 test('history and lookahead retain both sides of a short gap without changing actual end times', () => {
   const view = new TextSubtitleBuffer()

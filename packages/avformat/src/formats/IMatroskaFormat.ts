@@ -27,6 +27,7 @@ import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
 import { isFontAttachment, restoreNonFontAttachments } from './matroska/attachmentData'
 import { matroskaAssDialogue, matroskaAssHeader } from './matroska/assDialogue'
+import { decodeSubtitleData, subtitleEncodings } from './matroska/subtitleCompression'
 import { subtitlesAtSeek, type IndexedSubtitle } from './matroska/subtitleCues'
 import { webmCue, mapInlineTimes } from './webvtt/cues'
 import writePayload from './webvtt/writePayload'
@@ -119,6 +120,7 @@ export default class IMatroskaFormat extends IFormat {
   public type: AVFormat = AVFormat.MATROSKA
 
   private context: MatroskaContext
+  private subtitleResume = -1n
   private seekSubtitles: IndexedSubtitle[] = []
   private preparedSubtitles = new Map<IndexedSubtitle, Cluster>()
   private subtitleDelays = new Map<number, bigint>()
@@ -757,6 +759,27 @@ export default class IMatroskaFormat extends IFormat {
       await formatContext.ioReader.seek(this.context.firstCluster)
     }
 
+    for (const track of this.context.tracks?.entry ?? []) {
+      if (track.type !== MATROSKATrackType.SUBTITLE || !track.encodings) continue
+      const entries = subtitleEncodings(track.encodings.entry ?? [])
+      const data = track.codecPrivate?.data
+      const decoded = entries && data ? await decodeSubtitleData(data, entries, 2) : data
+      if (!entries || (data && !decoded)) {
+        // Leave the track number in the demux map, but do not offer a
+        // decoder for an unsupported or malformed subtitle encoding.
+        track.codecId = ''
+        track.codecPrivate = undefined
+        track.encodings = undefined
+        continue
+      }
+      if (decoded) {
+        track.codecPrivate.data = decoded
+        track.codecPrivate.size = BigInt(decoded.length)
+      }
+      track.encodings.entry = entries.filter(entry => (entry.scope ?? 1) & 1)
+      track.needDecompression = !!track.encodings.entry.length
+    }
+
     this.analyzeStreams(formatContext)
 
     return 0
@@ -821,6 +844,11 @@ export default class IMatroskaFormat extends IFormat {
     addAVPacketData(avpacket, data, buffer.length)
   }
 
+  private clearBlock(cluster: Cluster) {
+    cluster.block = { pos: -1n, size: -1n }
+    cluster.blockGroup = { block: null }
+  }
+
   private async parseBlock(formatContext: AVIFormatContext, packet: pointer<AVPacket>, cluster = this.context.currentCluster, cue?: IndexedSubtitle) {
 
     const buffer = cluster.block?.data || cluster.blockGroup.block.data
@@ -865,6 +893,10 @@ export default class IMatroskaFormat extends IFormat {
       return errorType.EAGAIN
     }
 
+    if (stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_NONE) {
+      this.clearBlock(cluster)
+      return errorType.EAGAIN
+    }
     const timestamp = this.blockReader.readInt16()
     const flags = this.blockReader.readUint8()
     if (isKey === -1) {
@@ -956,6 +988,22 @@ export default class IMatroskaFormat extends IFormat {
     duration = avRescaleQ(duration, AV_TIME_BASE_Q, stream.timeBase)
 
     let blockPts = pts
+    const frames: { pos: bigint, data: Uint8Array }[] = []
+    if (track.type === MATROSKATrackType.SUBTITLE && track.needDecompression) {
+      let remaining = 4 * 1024 * 1024
+      for (const size of frameSize) {
+        const pos = this.blockReader.getPos()
+        const frame = size > 0 && size <= remaining
+          ? await decodeSubtitleData(this.blockReader.readBuffer(size), track.encodings.entry, 1, remaining)
+          : null
+        if (!frame) {
+          this.clearBlock(cluster)
+          return errorType.EAGAIN
+        }
+        remaining -= frame.length
+        frames.push({ pos, data: frame })
+      }
+    }
 
     for (let i = 0; i < frameCount; i++) {
       const avpacket = i !== 0 ? createAVPacket() : packet
@@ -964,7 +1012,8 @@ export default class IMatroskaFormat extends IFormat {
       let offset = 0
       let header: Uint8Array
 
-      if (track.needDecompression) {
+      if (frames.length) size = frames[i].data.length
+      else if (track.needDecompression) {
         const compression = track.encodings.entry.find((entry) => {
           return !!entry.compression
         })
@@ -980,7 +1029,7 @@ export default class IMatroskaFormat extends IFormat {
 
       }
 
-      avpacket.pos = basePos + this.blockReader.getPos()
+      avpacket.pos = basePos + (frames[i]?.pos ?? this.blockReader.getPos())
       avpacket.streamIndex = stream.index
       avpacket.timeBase = stream.timeBase
       avpacket.pts = pts
@@ -992,7 +1041,8 @@ export default class IMatroskaFormat extends IFormat {
       if (header) {
         memcpyFromUint8Array(data, offset, header)
       }
-      memcpyFromUint8Array(data + offset, frameSize[i], this.blockReader.readBuffer(frameSize[i]))
+      const payload = frames[i]?.data ?? this.blockReader.readBuffer(frameSize[i])
+      memcpyFromUint8Array(data + offset, payload.length, payload)
 
       addAVPacketData(avpacket, data, size)
 
@@ -1063,13 +1113,7 @@ export default class IMatroskaFormat extends IFormat {
       pts += avpacket.duration === NOPTS_VALUE_BIGINT ? 0n : avpacket.duration
     }
 
-    cluster.block = {
-      pos: -1n,
-      size: -1n
-    }
-    cluster.blockGroup = {
-      block: null
-    }
+    this.clearBlock(cluster)
 
     return 0
   }
@@ -1262,13 +1306,16 @@ export default class IMatroskaFormat extends IFormat {
         packets.push(cue)
         const width = Math.clz32(data[0]) - 23
         if (width < 1 || width > 8) break
-        let pos = width + 3
+        if (data[width + 2] & 6) continue // A laced block has additional frame headers.
+        const payload = data.subarray(width + 3)
+        const frame = track.needDecompression ? await decodeSubtitleData(payload, track.encodings.entry, 1) : payload
+        if (!frame) continue
         if (track.codecId === 'S_HDMV/PGS') {
-          if (data[pos] === 0x16 && data[pos + 10] & 0x80) break
+          if (frame[0] === 0x16 && frame[10] & 0x80) break
         }
         else {
-          if (data[pos] === 0x20) pos += 2
-          if (data[pos] === 0x0f && data[pos + 1] === 0x10 && data[pos + 7] & 0x0c) break
+          const pos = frame[0] === 0x20 ? 2 : 0
+          if (frame[pos] === 0x0f && frame[pos + 1] === 0x10 && frame[pos + 7] & 0x0c) break
         }
       }
       restored.push(...packets.reverse())
@@ -1285,16 +1332,16 @@ export default class IMatroskaFormat extends IFormat {
     const packets: AVPacketSerialize[] = []
     const stream = formatContext.streams[index]
     const cues = this.context.cues?.entry
-    if (!cues?.length || stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return packets
+    if (this.subtitleResume < 0n || !cues?.length || stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return packets
     const track = stream.privData as TrackEntry
     const id = track.number
     const stateful = track.codecId === 'S_HDMV/PGS' || track.codecId === 'S_DVBSUB'
     const scale = BigInt(this.context.info.timestampScale)
     const target = toMs * 1000000n / scale
     const offset = (toMs - fromMs) * 1000000n / scale
-    const plan = subtitlesAtSeek(cues, new Set([id]), target, 0x7fffffffffffffffn,
+    const plan = subtitlesAtSeek(cues, new Set([id]), target, this.subtitleResume,
       new Set(stateful || track.codecId === 'S_VOBSUB' ? [id] : []),
-      new Map([[id, offset]]), new Set(stateful ? [id] : []))
+      new Map([[id, offset]]), new Set(stateful ? [id] : []), this.seekSubtitles)
     const blocks = await this.restoreSubtitleHistory(formatContext, plan)
     const maxPts = this.context.maxPts
     let bytes = 0
@@ -1410,6 +1457,7 @@ export default class IMatroskaFormat extends IFormat {
   public async seek(formatContext: AVIFormatContext, stream: AVStream, timestamp: int64, flags: int32): Promise<int64> {
 
     const now = formatContext.ioReader.getPos()
+    this.subtitleResume = -1n
     this.seekSubtitles.length = 0
     this.preparedSubtitles.clear()
 
@@ -1509,6 +1557,7 @@ export default class IMatroskaFormat extends IFormat {
         const seek = subtitlesAtSeek(this.context.cues.entry, new Set(tracks.map(t => t.number)), target,
           pos - this.context.segmentStart, new Set(bitmaps.map(t => t.number)), delays, new Set(dependent.map(t => t.number)))
         this.seekSubtitles = await this.restoreSubtitleHistory(formatContext, seek)
+        this.subtitleResume = seek.cluster
         pos = seek.cluster + this.context.segmentStart
       }
       await formatContext.ioReader.seek(pos)

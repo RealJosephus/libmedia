@@ -157,6 +157,7 @@ type SelfTask = DemuxTaskOptions & {
   subtitleHistory?: SubtitlePacketHistory<AVPacketSerialize>
   lastSubtitleSeek?: bigint
   subtitleReplay: Map<number, AVPacketSerialize[]>
+  subtitleQueueBytes: Map<number, number>
 
   realFormat: AVFormat
 
@@ -331,6 +332,7 @@ export default class DemuxPipeline extends Pipeline {
       cacheRequests: new Map(),
       streamIndexFlush: new Map(),
       subtitleReplay: new Map(),
+      subtitleQueueBytes: new Map(),
       pendingAVPackets: new Map(),
 
       realFormat: AVFormat.UNKNOWN,
@@ -684,6 +686,27 @@ export default class DemuxPipeline extends Pipeline {
     ipcPort.reply(request, avpacket)
   }
 
+  private packetBytes(packet: pointer<AVPacketRef>) {
+    let bytes = packet.size
+    for (let i = 0; i < packet.sideDataElems; i++) bytes += Number(packet.sideData[i].size)
+    return bytes
+  }
+
+  // A paused or slow bitmap consumer must not pin the shared media heap.
+  // Limit both packet count and actual bytes, including codec side data.
+  private limitSubtitleQueue(task: SelfTask, index: number, minQueueLength: number) {
+    const queue = task.cacheAVPackets.get(index)
+    let bytes = task.subtitleQueueBytes.has(index)
+      ? task.subtitleQueueBytes.get(index) + this.packetBytes(queue[queue.length - 1])
+      : queue.reduce((total, packet) => total + this.packetBytes(packet), 0)
+    while (queue.length > 1 && (bytes > 16 * 1024 * 1024 || queue.length > Math.max(1024, minQueueLength))) {
+      const oldest = queue.shift()
+      bytes -= this.packetBytes(oldest)
+      task.avpacketPool.release(oldest)
+    }
+    task.subtitleQueueBytes.set(index, bytes)
+  }
+
   private rememberSubtitle(task: SelfTask, packet: pointer<AVPacketRef>) {
     if (!task.subtitleHistory || task.formatContext.streams[packet.streamIndex].codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE
       || packet.size <= 0 || packet.size > 4 * 1024 * 1024) return
@@ -698,6 +721,7 @@ export default class DemuxPipeline extends Pipeline {
     queue.forEach(packet => task.avpacketPool.release(packet))
     queue.length = 0
     task.subtitleReplay.delete(index)
+    task.subtitleQueueBytes.delete(index)
     const request = task.cacheRequests.get(index)
     if (request) {
       task.cacheRequests.delete(index)
@@ -798,6 +822,8 @@ export default class DemuxPipeline extends Pipeline {
                 }
               }
               const avpacket = cacheAVPackets.shift()
+              const bytes = task.subtitleQueueBytes.get(ipcPort.streamIndex)
+              if (bytes != null) task.subtitleQueueBytes.set(ipcPort.streamIndex, bytes - this.packetBytes(avpacket))
               if (task.stats !== nullptr && avpacket > 0) {
                 if (task.formatContext.streams[avpacket.streamIndex].codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {
                   task.stats.audioPacketQueueLength--
@@ -899,6 +925,7 @@ export default class DemuxPipeline extends Pipeline {
       task.rightIPCPorts.set(newStreamIndex, ipcPort)
 
       task.cacheAVPackets.delete(oldStreamIndex)
+      task.subtitleQueueBytes.delete(oldStreamIndex)
       task.rightIPCPorts.delete(oldStreamIndex)
 
       if (request) {
@@ -1020,9 +1047,7 @@ export default class DemuxPipeline extends Pipeline {
             }
           }
           if (task.formatContext.streams[streamIndex].codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
-            if (task.cacheAVPackets.get(streamIndex).length > Math.max(1024, minQueueLength)) {
-              task.avpacketPool.release(task.cacheAVPackets.get(streamIndex).shift())
-            }
+            this.limitSubtitleQueue(task, streamIndex, minQueueLength)
           }
         }
         else if (task.pendingAVPackets.has(streamIndex)) {
@@ -1136,8 +1161,7 @@ export default class DemuxPipeline extends Pipeline {
           for (const packets of queues.values()) {
             for (const packet of packets) {
               if (packet <= 0) continue
-              bytes += packet.size
-              for (let i = 0; i < packet.sideDataElems; i++) bytes += Number(packet.sideData[i].size)
+              bytes += this.packetBytes(packet)
             }
           }
         }
@@ -1249,6 +1273,7 @@ export default class DemuxPipeline extends Pipeline {
           task.lastSubtitleSeek = timestamp
           task.subtitleHistory?.clear()
           task.subtitleReplay.clear()
+          task.subtitleQueueBytes.clear()
 
           if (task.stats !== nullptr) {
             // 判断当前 task 处理的 stream 来重置

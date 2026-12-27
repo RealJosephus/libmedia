@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { initSectionId, segmentIV, segmentRange } from '../packages/avnetwork/src/ioLoader/hlsSegment.ts'
+import { initSectionId, segmentIV, segmentRange, subtitleRenditionIndex } from '../packages/avnetwork/src/ioLoader/hlsSegment.ts'
+
+test('variant switching preserves caption identity and refuses to merge two renditions of one language', () => {
+  const full = { name: 'English', language: 'en' }
+  const hearing = { name: 'English SDH', language: 'en' }
+  const other = { name: 'French', language: 'fr' }
+  assert.equal(subtitleRenditionIndex([full, hearing], [hearing, full], 1), 0)
+  assert.equal(subtitleRenditionIndex([full, hearing], [full], 1), -1)
+  assert.equal(subtitleRenditionIndex([full], [other, hearing], 0), 1)
+  assert.equal(subtitleRenditionIndex([full], [other, hearing, { ...hearing }], 0), -1)
+})
 
 test('implicit IVs preserve the full playlist media sequence in network byte order', () => {
   for (const [sequence, hex] of [

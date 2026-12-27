@@ -49,6 +49,8 @@ async function prepare() {
     '-map', '0:v', '-map', '1:s', '-map', '2:s', '-map', '3:s', '-c:v', 'libx264', '-g', '12', '-profile:v', 'baseline',
     '-c:s', 'copy', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra',
     '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
+  execFileSync('mkvmerge', ['-o', 'compressed.mkv', '--compression', '1:zlib', '--compression', '2:zlib',
+    '--cluster-length', '1000ms', 'movie.mkv'], { cwd: root })
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-bsf:v', 'h264_mp4toannexb', '-vtag', 'H264', 'video.avi'])
   await write('subtitles.avi', withXsub(await readFile(join(root, 'video.avi'))))
   ffmpeg(['-xerror', '-i', 'subtitles.avi', '-map', '0:s', '-c:s', 'dvdsub', '-f', 'matroska', 'decoded.mks'])
@@ -60,6 +62,8 @@ async function prepare() {
     '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="French",LANGUAGE="fr",DEFAULT=NO,AUTOSELECT=YES,URI="fr.m3u8"',
     '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=320x180,CODECS="avc1.42C01E",SUBTITLES="subs"', 'video.m3u8', ''
   ].join('\n'))
+  const hls = await readFile(join(root, 'movie.m3u8'), 'utf8')
+  await write('partial.m3u8', hls.replace('URI="en.m3u8"', 'URI="missing.m3u8"'))
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-f', 'dash', '-seg_duration', '3', 'video.mpd'])
   const manifest = await readFile(join(root, 'video.mpd'), 'utf8')
   const text = ['en', 'fr'].map((lang, i) =>
@@ -113,6 +117,58 @@ after(async () => {
   server?.close()
   if (root) await rm(root, { recursive: true, force: true })
 })
+
+test('pre-play seek delivers each compressed Matroska cue once, including a delayed cue before the video cluster',
+  { timeout: 75000 }, async t => {
+    const page = await browser.newPage()
+    t.after(() => page.close())
+    page.on('pageerror', error => t.diagnostic(error.stack))
+    await page.goto(origin)
+    await page.evaluate(async () => {
+      const player = window.player = new AVPlayer({
+        container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+        checkUseMSE: () => false, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+      })
+      await player.load(location.origin + '/compressed.mkv', { isLive: false })
+      const [left, right] = player.getSubtitleStreams()
+      if (await player.seek(10400n) < 0n) throw Error('pre-play seek failed')
+      player.setSubtitleDelay(3200, 1)
+      await player.play({ video: true, audio: false, subtitle: true, subtitleStreamId: left.id, secondarySubtitleStreamId: right.id })
+      player.delegateText(true)
+      player.delegateText(true, 1)
+    })
+    await page.waitForFunction(() => Number(player.currentTime) >= 10400 && [0, 1].every(i => player.readTextSubtitles(i, 10400).length))
+    await page.evaluate(() => player.pause())
+    // Wait for demux to pass the first post-seek cue on both lanes.
+    await page.waitForFunction(() => [0, 1].every(i => player.readTextSubtitles(i, 13600).length))
+    assert.deepEqual(await page.evaluate(() => [0, 1].map(i => player.readTextSubtitles(i, 10400).map(cue => cue.text))),
+      [['en 3'], ['fr 2']])
+    await page.evaluate(() => player.destroy())
+  })
+
+test('missing default HLS captions leave the video and the selected second rendition usable',
+  { timeout: 75000 }, async t => {
+    const page = await browser.newPage()
+    t.after(() => page.close())
+    page.on('pageerror', error => t.diagnostic(error.stack))
+    await page.goto(origin)
+    const tracks = await page.evaluate(async () => {
+      const player = window.player = new AVPlayer({
+        container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist', checkUseMSE: () => true
+      })
+      await player.load(location.origin + '/partial.m3u8', { isLive: false, ioLoaderOptions: { retryCount: 0 } })
+      const list = player.getSubtitleStreams()
+      await player.play({ video: true, audio: false, subtitle: true, preferMSE: true, subtitleStreamId: list[1].id })
+      player.delegateText(true)
+      return list
+    })
+    await page.waitForFunction(() => Number(player.currentTime) > 100 && player.readTextSubtitles().some(cue => cue.text === 'fr 0'))
+    await page.evaluate(() => player.pause())
+    await assert.rejects(page.evaluate(id => player.selectSubtitle(id), tracks[0].id))
+    assert.equal(await page.evaluate(() => player.getSelectedSubtitleStreamId()), tracks[1].id)
+    assert.deepEqual(await page.evaluate(() => player.readTextSubtitles().map(cue => cue.text)), ['fr 0'])
+    await page.evaluate(() => player.destroy())
+  })
 
 test('AVI DXSB and DXSA use packet clocks through independent seeks and reopening the disabled stream',
   { timeout: 75000 }, async t => {

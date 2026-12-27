@@ -1,5 +1,20 @@
 import type { Byterange, Segment } from '@libmedia/avprotocol/m3u8/types'
 
+type Caption = { name?: string, language?: string }
+
+/** Names are unique within a group. A language-only match is safe only
+ * when neither variant has another rendition of the same language. */
+export function subtitleRenditionIndex(origin: readonly Caption[], target: readonly Caption[], index: number) {
+  const track = origin[index]
+  if (!track) return -1
+  if (origin === target) return index
+  const exact = target.findIndex(item => item.name === track.name && item.language === track.language)
+  if (exact !== -1) return exact
+  if (!track.language || origin.filter(item => item.language === track.language).length !== 1) return -1
+  const next = target.findIndex(item => item.language === track.language)
+  return next >= 0 && !target.some((item, i) => i !== next && item.language === track.language) ? next : -1
+}
+
 export function segmentIV(iv: Uint8Array | undefined, sequence: string): ArrayBuffer {
   if (iv) return new Uint8Array(iv).buffer
   const buffer = new ArrayBuffer(16)

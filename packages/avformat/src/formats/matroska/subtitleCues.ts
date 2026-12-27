@@ -10,7 +10,8 @@ export interface IndexedSubtitle {
 
 /** Revisit just the indexed subtitle blocks which span the selected video cluster. */
 export function subtitlesAtSeek(cues: readonly CuePoint[], tracks: Set<number>, target: bigint, cluster: bigint,
-  bitmapTracks = new Set<number>(), delays = new Map<number, bigint>(), dependent = new Set<number>()) {
+  bitmapTracks = new Set<number>(), delays = new Map<number, bigint>(), dependent = new Set<number>(),
+  pending: readonly IndexedSubtitle[] = []) {
   const history = new Map<number, IndexedSubtitle[]>()
   const queued: IndexedSubtitle[] = []
   const blocks: IndexedSubtitle[] = []
@@ -58,6 +59,11 @@ export function subtitlesAtSeek(cues: readonly CuePoint[], tracks: Set<number>, 
       else blocks.push({ track, time, duration: p.duration || 0n, cluster: p.pos, relative: p.relative })
     }
   }
-  // Older indexes may give only the cluster. Its packets will arrive during ordinary demuxing.
-  return { cluster, blocks: blocks.concat(queued).filter(block => block.cluster < cluster), history }
+  // After a pre-play seek the initial cue queue and the media cluster will
+  // both be delivered by normal demux. Only materialize missing pre-roll.
+  const key = (cue: IndexedSubtitle) => cue.track + '/' + cue.cluster + '/' + cue.relative
+  const seen = new Set(pending.map(key))
+  const missing = (block: IndexedSubtitle) => block.cluster < cluster && !seen.has(key(block))
+  for (const [track, previous] of history) history.set(track, previous.filter(missing))
+  return { cluster, blocks: blocks.concat(queued).filter(missing), history }
 }
