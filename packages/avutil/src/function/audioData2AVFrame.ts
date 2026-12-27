@@ -22,7 +22,7 @@
  *
  */
 
-import { createAVFrame, getAudioBuffer } from '../util/avframe'
+import { createAVFrame, getAudioBuffer, unrefAVFrame } from '../util/avframe'
 import { AVSampleFormat } from '../audiosamplefmt'
 import type AVFrame from '../struct/avframe'
 import { sampleFormatIsPlanar } from '../util/sample'
@@ -53,9 +53,11 @@ function mapFormat(format: AudioSampleFormat) {
   }
 }
 
-export function audioData2AVFrame<T extends pointer<AVFrame> = pointer<AVFrame>>(audioData: AudioData, avframe: T = nullptr) {
-  if (avframe === nullptr) {
-    avframe = createAVFrame() as T
+export function audioData2AVFrame<T extends pointer<AVFrame> = pointer<AVFrame>>(audioData: AudioData, frame: T = nullptr) {
+  // typed pointer<AVFrame> to be compiled to memory accesses, which a generic T is not
+  const avframe: pointer<AVFrame> = frame === nullptr ? createAVFrame() : frame
+  if (frame !== nullptr) {
+    unrefAVFrame(avframe)
   }
 
   avframe.sampleRate = audioData.sampleRate
