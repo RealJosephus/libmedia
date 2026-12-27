@@ -207,6 +207,35 @@ export default class PGSDisplaySets {
     this.length = 0
   }
 
+  /** Random access to one complete, unwrapped display. A display can span
+   * several packets, but cannot borrow a missing END from the next index.
+   * Direct subarrays avoid restaging a whole replay through the PES buffer. */
+  readDisplay(data: Uint8Array, emit: Emit) {
+    this.length = 0
+    this.pending = undefined
+    if (data.length < 17 || data.length > 16 * 1024 * 1024 || data[0] !== PGSSegmentType.PRESENTATION_COMPOSITION) return
+    let pos = 3 + u16(data, 1)
+    if (pos + 3 > data.length) return
+    const set = this.begin(data.subarray(3, pos), { pts: 0n, duration: 0n, timeBase: { num: 1, den: 1000 } })
+    if (!set) return
+    try {
+      while (pos + 3 <= data.length && ++set.count <= 8192) {
+        const type = data[pos]
+        const length = u16(data, pos + 1)
+        pos += 3
+        if (type === PGSSegmentType.END) {
+          if (!length && pos === data.length && !set.fragments.size) this.finish(emit)
+          return
+        }
+        if (pos + length > data.length || !this.apply(type, data.subarray(pos, pos + length))) return
+        pos += length
+      }
+    }
+    finally {
+      this.pending = undefined
+    }
+  }
+
   private begin(bytes: Uint8Array, timing: PGSTiming) {
     this.pending = undefined
     if (bytes.length < 11) return
@@ -235,12 +264,14 @@ export default class PGSDisplaySets {
       }
       refs.push(ref)
     }
+    if (pos !== bytes.length) return
     this.pending = {
       timing, width, height, palette: bytes[9],
       refs: !refs.length && (bytes[8] & 0x80) ? this.active : refs,
       objects: new Map(this.objects), windows: new Map(this.windows), palettes: new Map(this.palettes),
       fragments: new Map(), bytes: bytes.length + 3, count: 1
     }
+    return this.pending
   }
 
   private apply(type: number, bytes: Uint8Array) {

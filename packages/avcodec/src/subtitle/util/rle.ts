@@ -26,10 +26,7 @@
 
 /** A PGS run may never cross a scanline. The implicit run color is
  * palette index zero, which need not be transparent. */
-export function decode(data: Uint8Array, palette: Uint32Array, width: number, height: number) {
-  if (width <= 0 || height <= 0 || width * height > 4096 * 2160 || palette.length !== 256) return
-  const pixels = new Uint8ClampedArray(width * height * 4)
-  const output = new Uint32Array(pixels.buffer)
+function readRuns(data: Uint8Array, width: number, height: number, output?: Uint32Array, palette?: Uint32Array) {
   let pos = 0
   let row = 0
   let col = 0
@@ -59,9 +56,19 @@ export function decode(data: Uint8Array, palette: Uint32Array, width: number, he
     }
     if (length > width - col) return
     const at = row * width + col
-    output.fill(palette[color], at, at + length)
+    if (output) output.fill(palette![color], at, at + length)
     col += length
   }
   // Some Matroska muxers omit the last line terminator.
-  if (row === height || (row === height - 1 && col === width)) return pixels
+  return row === height || (row === height - 1 && col === width)
+}
+
+export function validRuns(data: Uint8Array, width: number, height: number) {
+  return !!readRuns(data, width, height)
+}
+
+export function decode(data: Uint8Array, palette: Uint32Array, width: number, height: number) {
+  if (width <= 0 || height <= 0 || width * height > 4096 * 2160 || palette.length !== 256) return
+  const pixels = new Uint8ClampedArray(width * height * 4)
+  if (readRuns(data, width, height, new Uint32Array(pixels.buffer), palette)) return pixels
 }

@@ -7,12 +7,25 @@ import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from '../../.browser/node_modules/playwright/index.mjs'
-import { display, end, pcs, red, sup, track, white } from '../pgs-fixtures.mjs'
+import { display, end, object, palette, pcs, red, segment, sup, track, white, windowAt } from '../pgs-fixtures.mjs'
 
 let root, server, origin, browser
 
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'pgs-subtitle-'))
+  await writeFile(join(root, 'decoder-worker.js'), `
+    import { decodePgs } from '/dist/avplayer/pgs.js'
+    self.onmessage = ({ data: { displays, cases } }) => {
+      if (typeof document !== 'undefined') throw Error('Unexpected DOM')
+      self.postMessage(cases.map(([first, index]) => {
+        const frame = decodePgs(displays, first, index)
+        if (!frame) return null
+        const { imageData, ...metadata } = frame
+        if (!(imageData instanceof ImageData)) throw Error('Expected native ImageData')
+        return { ...metadata, width: imageData.width, height: imageData.height, pixels: Array.from(imageData.data) }
+      }))
+    }
+  `)
   await writeFile(join(root, 'inner.sup'), Buffer.concat([
     sup(45000, display(8)),
     sup(270000, display(8, red, 0x80, 1)),
@@ -66,6 +79,47 @@ after(async () => {
   server?.close()
   if (root) await rm(root, { recursive: true, force: true })
 })
+
+test('standalone PGS module replays compressed updates and composites the clipped alpha bounds in a module worker',
+  { timeout: 30000 }, async t => {
+    assert.match(await readFile('dist/avplayer/pgs.js', 'utf8'), /GNU Lesser General Public License/)
+    const page = await browser.newPage()
+    t.after(() => page.close())
+    await page.goto(origin)
+    const composition = segment(0x16, [
+      1, 64, 0, 180, 0x10, 0, 0, 0x80, 0, 0, 2,
+      0, 1, 0, 0x80, 0, 8, 0, 16, 0, 1, 0, 0, 0, 3, 0, 2,
+      0, 2, 0, 0, 0, 10, 0, 16
+    ])
+    const back = object([1, 1, 1, 1, 0, 0, 0, 4, 0, 0])
+    const front = object([2, 0, 3, 0, 0, 0, 4, 0, 0])
+    front.writeUInt16BE(2, 3)
+    const colors = segment(0x14, [0, 0, 1, 235, 128, 128, 128, 2, 16, 128, 128, 128])
+    const update = pcs({ state: 0, update: true })
+    const displays = [
+      [composition, windowAt(9), colors, back, front, end],
+      [pcs({ state: 0 }), object([0, 0x88, 1, 0, 0]), end],
+      [update, segment(0x14, [0, 1, 2, 235, 128, 128, 255]), end],
+      [update, segment(0x14, [0, 2, 1, 235, 128, 128, 0, 2, 235, 128, 128, 0]), end],
+      [pcs({ state: 0, clear: true }), end],
+      [pcs(), palette(), end],
+      [pcs(), palette(), back],
+      display(40, white, 0x40)
+    ].map(parts => [...Buffer.concat(parts)])
+    const cases = [[0, 0], [0, 1], [0, 2], [2, 2], [0, 3], [0, 4], [0, 5], [0, 6], [0, 7], [7, 7], [-1, 0], [1, 0], [0, 8]]
+    const results = await page.evaluate(({ displays, cases }) => new Promise((resolve, reject) => {
+      const worker = new Worker('/decoder-worker.js', { type: 'module' })
+      worker.onerror = event => { worker.terminate(); reject(Error(event.message)) }
+      worker.onmessage = ({ data }) => { worker.terminate(); resolve(data) }
+      worker.postMessage({ displays: displays.map(raw => ({ data: Uint8Array.from(raw) })), cases })
+    }), { displays, cases })
+    const bounds = { bounds: true, offsetX: 9, offsetY: 16, width: 2, height: 1, screenWidth: 320, screenHeight: 180 }
+    assert.deepEqual(results[0], { ...bounds, pixels: [255, 255, 255, 128, 85, 85, 85, 192] })
+    assert.deepEqual(results[2], { ...bounds, pixels: [255, 255, 255, 128, 255, 255, 255, 255] })
+    for (const index of [1, 3, 4, 5, 6, 7, 10, 11, 12]) assert.equal(results[index], null, 'case ' + cases[index])
+    assert.deepEqual(results[8], { ...bounds, offsetX: 40, width: 4, height: 2, pixels: Array(32).fill(255) })
+    assert.deepEqual(results[9], results[8])
+  })
 
 async function start(t, delegate) {
   const page = await browser.newPage()
