@@ -23,7 +23,7 @@ test('links every archived family and each new decoder once for every target ABI
     const calls = plan.filter(line => line.startsWith('./build/build-decoder.sh ') && line.endsWith(' ' + flags))
     assert.equal(calls.length, families.size)
     assert.deepEqual(new Set(calls.map(line => line.split(' ')[1])), families)
-    for (const codec of ['truehd', 'alac', 'mpeg1video']) {
+    for (const codec of ['truehd', 'alac', 'mpeg1video', 'wmv', 'mp3']) {
       const build = plan.indexOf(`./build/build-ffmpeg-decoder.sh ${codec} ${flags}`)
       const link = plan.indexOf(`./build/build-decoder.sh ${codec} ${flags}`)
       assert.ok(build >= 0 && build < link, `Missing FFmpeg runtime inputs for ${codec} (${flags})`)

@@ -66,7 +66,6 @@ import {
   addAVPacketData,
   addAVPacketSideData,
   AVPacketFlags,
-  NOPTS_VALUE,
   AVDisposition,
   AVColorSpace,
   AVColorPrimaries,
@@ -605,7 +604,7 @@ export default class IFlvFormat extends IFormat {
             if ((stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_AC3
               || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_EAC3
               || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MP3)
-              && stream.codecpar.sampleRate === NOPTS_VALUE
+              && stream.codecpar.sampleRate <= 0
             ) {
               if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_AC3
                 || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_EAC3

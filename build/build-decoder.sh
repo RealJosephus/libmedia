@@ -212,7 +212,7 @@ fi
 codec_dir="$FFMPEG_DECODE_PATH/$decode$DIR_SUBFIX"
 ffmpeg_headers="$FFMPEG_PATH/include"
 case "$decode" in
-  truehd|alac|mpeg1video)
+  truehd|alac|mpeg1video|wmv|mp3)
     FFMPEG_AVUTIL_PATH="$codec_dir"
     ffmpeg_headers="$codec_dir/include"
     ;;

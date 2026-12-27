@@ -32,8 +32,8 @@ export function checkStreamParameters(context: AVIFormatContext | AVOFormatConte
   array.each(context.streams, (stream) => {
     switch (stream.codecpar.codecType) {
       case AVMediaType.AVMEDIA_TYPE_AUDIO:
-        if (stream.codecpar.chLayout.nbChannels === NOPTS_VALUE
-          || stream.codecpar.sampleRate === NOPTS_VALUE
+        if (stream.codecpar.chLayout.nbChannels <= 0
+          || stream.codecpar.sampleRate <= 0
           || stream.codecpar.frameSize === NOPTS_VALUE
           || stream.codecpar.bitrate === 0n
         ) {

@@ -25,6 +25,7 @@
 
 import type { PAT, PES, PMT, TSPacket, TSSliceQueue } from './struct'
 import type AVBSFilter from '../../bsf/AVBSFilter'
+import type { VC1HeaderReader } from './vc1'
 
 export type PID = number
 
@@ -45,6 +46,7 @@ export interface MpegtsContext {
 }
 
 export interface MpegtsStreamContext {
+  vc1?: VC1HeaderReader
   pid: number
   filter: AVBSFilter
   tsPacket: TSPacket
@@ -78,6 +80,7 @@ export interface MpegpsContext {
 }
 
 export interface MpegpsStreamContext {
+  vc1?: VC1HeaderReader
   streamId: number
   streamType: number
   filter: AVBSFilter

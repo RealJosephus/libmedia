@@ -71,7 +71,7 @@ fi
 realDecoder=$decode
 build_runtime=0
 case "$decode" in
-  truehd|alac|mpeg1video)
+  truehd|alac|mpeg1video|wmv|mp3)
     build_runtime=1
     EXTRACOMPONENTS="$EXTRACOMPONENTS --enable-swresample"
     ;;
@@ -165,7 +165,7 @@ fi
 
 if [[ $decode == "wmv" ]]; then
   realDecoder="wmv1"
-  EXTRACOMPONENTS="$EXTRACOMPONENTS --enable-decoder=wmv2 --enable-decoder=wmv3"
+  EXTRACOMPONENTS="$EXTRACOMPONENTS --enable-decoder=wmv2 --enable-decoder=wmv3 --enable-decoder=vc1"
 fi
 
 if [[ $decode == "wma" ]]; then
@@ -322,6 +322,11 @@ emconfigure "$FFMPEG_PATH/configure" \
 grep -qx "#define CONFIG_${realDecoder^^}_DECODER 1" config_components.h
 if [[ $decode == "truehd" ]]; then
   grep -qx '#define CONFIG_MLP_DECODER 1' config_components.h
+fi
+if [[ $decode == "wmv" ]]; then
+  for component in WMV2 WMV3 VC1; do
+    grep -qx "#define CONFIG_${component}_DECODER 1" config_components.h
+  done
 fi
 mkdir -p "$DIRNAME"
 if [[ $build_runtime == 1 ]]; then

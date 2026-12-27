@@ -505,6 +505,7 @@ export const AVPlayerSupportedCodecs = [
   AVCodecID.AV_CODEC_ID_WMV1,
   AVCodecID.AV_CODEC_ID_WMV2,
   AVCodecID.AV_CODEC_ID_WMV3,
+  AVCodecID.AV_CODEC_ID_VC1,
   AVCodecID.AV_CODEC_ID_MJPEG,
   AVCodecID.AV_CODEC_ID_PNG,
   AVCodecID.AV_CODEC_ID_WEBP,
@@ -514,6 +515,7 @@ export const AVPlayerSupportedCodecs = [
 
   AVCodecID.AV_CODEC_ID_AAC,
   AVCodecID.AV_CODEC_ID_MP3,
+  AVCodecID.AV_CODEC_ID_MP2,
   AVCodecID.AV_CODEC_ID_OPUS,
   AVCodecID.AV_CODEC_ID_FLAC,
   AVCodecID.AV_CODEC_ID_SPEEX,

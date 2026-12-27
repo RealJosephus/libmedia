@@ -25,6 +25,7 @@
 
 import { logger } from '@libmedia/common'
 
+/** Interpret a FourCC in little-endian byte order. */
 export default function mktagle(tag: string): number {
   if (tag.length !== 4) {
     logger.warn(`tag length is not 4, tag: ${tag}`)

@@ -337,7 +337,8 @@ export const enum TSStreamType {
   AUDIO_DTS = 0x82,
   AUDIO_TRUEHD = 0x83,
   kSCTE35 = 0x86,
-  AUDIO_EAC3 = 0x87
+  AUDIO_EAC3 = 0x87,
+  SUBTITLE_PGS = 0x90
 }
 
 /**
@@ -386,7 +387,10 @@ export const StreamType2AVCodecId: Partial<Record<TSStreamType, [AVMediaType, AV
   [TSStreamType.VIDEO_VVC]: [AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_VVC],
   [TSStreamType.AUDIO_AC3]: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_AC3],
   [TSStreamType.AUDIO_EAC3]: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_EAC3],
-  [TSStreamType.AUDIO_DTS]: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_DTS]
+  [TSStreamType.AUDIO_DTS]: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_DTS],
+  [TSStreamType.VIDEO_VC1]: [AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_VC1],
+  [TSStreamType.AUDIO_TRUEHD]: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_TRUEHD],
+  [TSStreamType.SUBTITLE_PGS]: [AVMediaType.AVMEDIA_TYPE_SUBTITLE, AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE]
 }
 
 export const REGDType2AVCodecId: Record<string, [AVMediaType, AVCodecID]> = {
@@ -398,7 +402,8 @@ export const REGDType2AVCodecId: Record<string, [AVMediaType, AVCodecID]> = {
   'Opus': [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_OPUS],
   'HEVC': [AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_HEVC],
   'VVC ': [AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_VVC],
-  'AV01': [AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_AV1]
+  'AV01': [AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_AV1],
+  'VC-1': [AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_VC1]
 }
 
 export const HDMVType2AVCodecId: Record<number, [AVMediaType, AVCodecID]> = {
@@ -407,7 +412,8 @@ export const HDMVType2AVCodecId: Record<number, [AVMediaType, AVCodecID]> = {
   0x85: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_DTS],
   0x86: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_DTS],
   0xa1: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_EAC3],
-  0xa2: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_DTS]
+  0xa2: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_DTS],
+  0x83: [AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_TRUEHD]
 }
 
 export const MISCType2AVCodecId: Record<number, [AVMediaType, AVCodecID]> = {

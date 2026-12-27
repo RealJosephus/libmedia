@@ -28,6 +28,7 @@ import type { AVIFormatContext } from '../AVFormatContext'
 import type { MpegpsContext, MpegpsSlice, MpegpsStreamContext } from './mpegts/type'
 import * as mpegts from './mpegts/mpegts'
 import parsePES from './mpegts/function/parsePES'
+import { probeMLP, probeVC1 } from './mpegts/function/probePES'
 import { PES } from './mpegts/struct'
 import IFormat from './IFormat'
 import seekInBytes from '../function/seekInBytes'
@@ -58,7 +59,6 @@ import {
   getAVPacketSideData,
   AVCodecParameterFlags,
   AVPacketFlags,
-  NOPTS_VALUE,
   AVChannelLayoutType,
   AVChannelOrder,
   NOPTS_VALUE_BIGINT,
@@ -291,6 +291,14 @@ export default class IMpegpsFormat extends IFormat {
             type = AVMediaType.AVMEDIA_TYPE_AUDIO
             codecId = AVCodecID.AV_CODEC_ID_AC3
             break
+          case mpegts.TSStreamType.AUDIO_TRUEHD:
+            type = AVMediaType.AVMEDIA_TYPE_AUDIO
+            codecId = AVCodecID.AV_CODEC_ID_TRUEHD
+            break
+          case mpegts.TSStreamType.VIDEO_VC1:
+            type = AVMediaType.AVMEDIA_TYPE_VIDEO
+            codecId = AVCodecID.AV_CODEC_ID_VC1
+            break
           case 0x90:
             type = AVMediaType.AVMEDIA_TYPE_AUDIO
             codecId = AVCodecID.AV_CODEC_ID_PCM_ALAW
@@ -448,7 +456,7 @@ export default class IMpegpsFormat extends IFormat {
 
   private checkExtradata(avpacket: pointer<AVPacket>, stream: AVStream) {
     if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MP3
-      && stream.codecpar.sampleRate === NOPTS_VALUE
+      && stream.codecpar.sampleRate <= 0
     ) {
       const buffer = getAVPacketData(avpacket)
 
@@ -468,7 +476,7 @@ export default class IMpegpsFormat extends IFormat {
       stream.codecpar.chLayout.nbChannels = channelCount
     }
     else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_AC3
-      && stream.codecpar.sampleRate === NOPTS_VALUE
+      && stream.codecpar.sampleRate <= 0
     ) {
       const buffer = getAVPacketData(avpacket)
       const info = ac3.parseHeader(buffer)
@@ -479,7 +487,7 @@ export default class IMpegpsFormat extends IFormat {
       }
     }
     else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DTS
-      && stream.codecpar.sampleRate === NOPTS_VALUE
+      && stream.codecpar.sampleRate <= 0
     ) {
       const buffer = getAVPacketData(avpacket)
       const info = dts.parseHeader(buffer)
@@ -586,6 +594,14 @@ export default class IMpegpsFormat extends IFormat {
         if (mpegvideo.isRAP(avpacket)) {
           avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
         }
+      }
+      else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_VC1) {
+        if (probeVC1(stream, data)) avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+      }
+      else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MLP
+        || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TRUEHD
+      ) {
+        probeMLP(stream, data)
       }
       else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_H264) {
         if (!stream.codecpar.extradata) {
@@ -1102,6 +1118,7 @@ export default class IMpegpsFormat extends IFormat {
 
     formatContext.streams.forEach((stream) => {
       const context = stream.privData as MpegpsStreamContext
+      context.vc1 = undefined
       if (context.filter) {
         context.filter.reset()
       }

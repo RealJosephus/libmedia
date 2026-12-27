@@ -647,6 +647,7 @@
                     case 86020:
                       return `../dist/decode/dca${(enableSimdComponent.enableSimd) ? '-simd' : (supportAtomic ? defaultVersion : '')}.wasm`
                       // MP3
+                    case 86016:
                     case 86017:
                       return `../dist/decode/mp3${(enableSimdComponent.enableSimd) ? '-simd' : (supportAtomic ? defaultVersion : '')}.wasm`
                     // HEVC
@@ -708,9 +709,13 @@
                     case 86054 /* AVCodecID.AV_CODEC_ID_WMALOSSLESS */:
                     case 86053 /* AVCodecID.AV_CODEC_ID_WMAPRO */:
                       return `../dist/decode/wma${(enableSimdComponent.enableSimd) ? '-simd' : (supportAtomic ? defaultVersion : '')}.wasm`;
+                    case 86060:
+                    case 86045:
+                      return `../dist/decode/truehd${(enableSimdComponent.enableSimd) ? '-simd' : (supportAtomic ? defaultVersion : '')}.wasm`;
                     case 17 /* AVCodecID.AV_CODEC_ID_WMV1 */:
                     case 18 /* AVCodecID.AV_CODEC_ID_WMV2 */:
                     case 71 /* AVCodecID.AV_CODEC_ID_WMV3 */:
+                    case 70 /* AVCodecID.AV_CODEC_ID_VC1 */:
                       return `../dist/decode/wmv${(enableSimdComponent.enableSimd) ? '-simd' : (supportAtomic ? defaultVersion : '')}.wasm`;
                     case 7 /* AVCodecID.AV_CODEC_ID_MJPEG */:
                       return `../dist/decode/mjpeg${(enableSimdComponent.enableSimd) ? '-simd' : (supportAtomic ? defaultVersion : '')}.wasm`;

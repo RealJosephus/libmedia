@@ -24,7 +24,7 @@ build_variant() {
     *) echo "Unknown WASM variant: $variant" >&2; return 2 ;;
   esac
 
-  for codec in mpeg1video truehd alac; do
+  for codec in mpeg1video truehd alac wmv mp3; do
     run ./build/build-ffmpeg-decoder.sh "$codec" "$simd" "$atomic" "$wasm64"
   done
   for codec in "${decoders[@]}"; do

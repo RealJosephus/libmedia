@@ -31,6 +31,7 @@ import * as impegts from './mpegts/impegts'
 import * as mpegts from './mpegts/mpegts'
 import handleSectionSlice from './mpegts/function/handleSectionSlice'
 import parsePES from './mpegts/function/parsePES'
+import { probeMLP, probeVC1 } from './mpegts/function/probePES'
 import parsePESSlice from './mpegts/function/parsePESSlice'
 import clearTSSliceQueue from './mpegts/function/clearTSSliceQueue'
 import type { PES, TSPacket } from './mpegts/struct'
@@ -55,7 +56,6 @@ import {
   destroyAVPacket,
   getAVPacketData,
   getAVPacketSideData,
-  NOPTS_VALUE,
   NOPTS_VALUE_BIGINT,
   AVPacketSideDataType,
   deleteAVPacketSideData,
@@ -367,7 +367,7 @@ export default class IMpegtsFormat extends IFormat {
       else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_AC3
         || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_EAC3
       ) {
-        if (stream.codecpar.sampleRate === NOPTS_VALUE) {
+        if (stream.codecpar.sampleRate <= 0) {
           const info = ac3.parseHeader(getAVPacketData(avpacket))
           if (!is.number(info)) {
             stream.codecpar.sampleRate = reinterpret_cast<int32>(info.sampleRate)
@@ -376,13 +376,21 @@ export default class IMpegtsFormat extends IFormat {
         }
       }
       else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DTS) {
-        if (stream.codecpar.sampleRate === NOPTS_VALUE) {
+        if (stream.codecpar.sampleRate <= 0) {
           const info = dts.parseHeader(getAVPacketData(avpacket))
           if (!is.number(info)) {
             stream.codecpar.sampleRate = reinterpret_cast<int32>(info.sampleRate)
             stream.codecpar.chLayout.nbChannels = reinterpret_cast<int32>(info.channels)
           }
         }
+      }
+      else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_VC1) {
+        if (probeVC1(stream, pes.payload)) avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+      }
+      else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MLP
+        || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TRUEHD
+      ) {
+        probeMLP(stream, pes.payload)
       }
     }
     return 0
@@ -737,6 +745,7 @@ export default class IMpegtsFormat extends IFormat {
               }
               const streamContext = stream.privData as MpegtsStreamContext
               streamContext.pendingPES = null
+              streamContext.vc1 = undefined
               if (streamContext.filter) {
                 streamContext.filter.reset()
               }
@@ -778,6 +787,7 @@ export default class IMpegtsFormat extends IFormat {
       formatContext.streams.forEach((stream) => {
         const streamContext = stream.privData as MpegtsStreamContext
         streamContext.pendingPES = null
+        streamContext.vc1 = undefined
         if (streamContext.filter) {
           streamContext.filter.reset()
         }

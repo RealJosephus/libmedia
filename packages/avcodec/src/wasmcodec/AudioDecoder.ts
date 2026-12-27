@@ -24,7 +24,8 @@
  */
 
 import {
-  type AVCodecParameters,
+  AVCodecID,
+  AVCodecParameters,
   type AVPacket,
   type AVFramePool,
   type AVFrameRef,
@@ -40,6 +41,7 @@ import {
 
 import {
   type WebAssemblyResource,
+  memcpy,
   WebAssemblyRunner
 } from '@libmedia/cheap'
 
@@ -116,18 +118,29 @@ export default class WasmAudioDecoder {
       accessof(optsP) <- this.decoderOptions
     }
 
+    // The MP3 decoder accepts Layer II frames, but FFmpeg checks the codec id
+    // when opening it. Keep the stream's real id visible throughout async open.
+    let decoderParameters: pointer<AVCodecParameters> = parameters
     let ret = 0
-    if (support.jspi) {
-      ret = await this.decoder.invokeAsync<int32>('decoder_open', parameters, nullptr, 1, optsP)
+    try {
+      if (parameters.codecId === AVCodecID.AV_CODEC_ID_MP2) {
+        decoderParameters = reinterpret_cast<pointer<AVCodecParameters>>(malloc(sizeof(AVCodecParameters)))
+        memcpy(decoderParameters, parameters, sizeof(AVCodecParameters))
+        decoderParameters.codecId = AVCodecID.AV_CODEC_ID_MP3
+      }
+      if (support.jspi) {
+        ret = await this.decoder.invokeAsync<int32>('decoder_open', decoderParameters, nullptr, 1, optsP)
+      }
+      else {
+        ret = this.decoder.invoke<int32>('decoder_open', decoderParameters, nullptr, 1, optsP)
+        await this.decoder.childThreadsReady()
+      }
     }
-    else {
-      ret = this.decoder.invoke<int32>('decoder_open', parameters, nullptr, 1, optsP)
-      await this.decoder.childThreadsReady()
+    finally {
+      if (decoderParameters !== parameters) free(decoderParameters)
+      this.decoderOptions = accessof(optsP)
+      free(optsP)
     }
-
-    this.decoderOptions = accessof(optsP)
-
-    free(optsP)
 
     if (ret < 0) {
       logger.error(`open audio decoder failed, ret: ${ret}`)
