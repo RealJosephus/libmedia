@@ -15,6 +15,44 @@ export function subtitleRenditionIndex(origin: readonly Caption[], target: reado
   return next >= 0 && !target.some((item, i) => i !== next && item.language === track.language) ? next : -1
 }
 
+/** Preserve the clock across sliding live windows by anchoring a matching
+ * media sequence. Discontinuities reset the local caption clock, not the
+ * elapsed duration of the presentation. */
+export class SubtitlePlaylistClock {
+  private window?: readonly Segment[]
+  private times = new Map<string, { startMs: number, endMs: number, discontinuityMs: number }>()
+
+  read(segments: readonly Segment[], current: Segment) {
+    if (!current) return
+    if (this.window !== segments) {
+      let start = 0, reset = 0
+      const first = segments[0]
+      const overlap = this.times.get(first.mediaSequenceExact)
+      if (overlap) {
+        start = overlap.startMs
+        reset = overlap.discontinuityMs
+      }
+      else if (this.window?.length && BigInt(first.mediaSequenceExact)
+        === BigInt(this.window[this.window.length - 1].mediaSequenceExact) + 1n) {
+        const previous = this.times.get(this.window[this.window.length - 1].mediaSequenceExact)
+        start = previous.endMs
+        reset = previous.discontinuityMs
+      }
+      this.window = segments
+      this.times.clear()
+      for (const segment of segments) {
+        if (segment.discontinuity) reset = start
+        const end = start + (segment.duration || 0) * 1000
+        this.times.set(segment.mediaSequenceExact, { startMs: Math.round(start), endMs: Math.round(end), discontinuityMs: Math.round(reset) })
+        start = end
+      }
+    }
+    const clock = this.times.get(current.mediaSequenceExact)
+    if (!clock) return
+    return { ...clock, offsetMs: 0, id: current.discontinuitySequence + '/' + current.mediaSequenceExact }
+  }
+}
+
 export function segmentIV(iv: Uint8Array | undefined, sequence: string): ArrayBuffer {
   if (iv) return new Uint8Array(iv).buffer
   const buffer = new ArrayBuffer(16)

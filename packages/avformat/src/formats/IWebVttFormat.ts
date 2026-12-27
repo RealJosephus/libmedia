@@ -61,6 +61,7 @@ import {
   IOError
 } from '@libmedia/common/io'
 import readBlock from './webvtt/readBlock'
+import { discontinuityOffset, subtitleLine, SubtitleOverlap } from './subtitleSegment'
 import { mapInlineTimes, timestampOffset } from './webvtt/cues'
 
 export default class IWebVttFormat extends IFormat {
@@ -79,6 +80,8 @@ export default class IWebVttFormat extends IFormat {
   private baseTs: int64
   private referenceTs?: bigint
   private nextSegment = false
+  private segmentId?: string
+  private overlap = new SubtitleOverlap()
 
   constructor() {
     super()
@@ -91,19 +94,23 @@ export default class IWebVttFormat extends IFormat {
 
   private async readChunk(formatContext: AVIFormatContext) {
     const reader = formatContext.ioReader
+    if (formatContext.subtitleSegmentAt && !reader.remainingLength()) await reader.flush(1)
     const pos = reader.getPos()
-    if (this.nextSegment) {
-      this.baseTs = 0n
+    const segment = formatContext.subtitleSegmentAt?.(pos)
+    if (this.nextSegment || segment?.id !== this.segmentId) {
+      this.baseTs = BigInt(segment?.offsetMs ?? 0)
       this.nextSegment = false
+      this.segmentId = segment?.id
     }
-    const chunk = await readBlock(() => reader.readLine(), () => reader.error === IOError.END,
+    const atEnd = () => reader.error === IOError.END
+    const chunk = await readBlock(() => subtitleLine(formatContext, atEnd), atEnd,
       reader.flags & IOFlags.SLICE ? () => { this.nextSegment = true } : undefined)
-    return { chunk, pos }
+    return { chunk, pos, segment }
   }
 
   private async readCue(formatContext: AVIFormatContext, styles: { style: string, pos: int64 }[]) {
     while (true) {
-      const { chunk, pos } = await this.readChunk(formatContext)
+      const { chunk, pos, segment } = await this.readChunk(formatContext)
 
       if (chunk === '' || /^NOTE/.test(chunk) || chunk === 'WEBVTT') {
         continue
@@ -117,7 +124,8 @@ export default class IWebVttFormat extends IFormat {
         continue
       }
       if (/^X-TIMESTAMP-MAP\s*=/mi.test(chunk) && !chunk.includes('-->')) {
-        this.baseTs = timestampOffset(chunk, this.referenceTs) ?? 0n
+        const reference = segment?.discontinuityMs ? BigInt(segment.startMs - segment.discontinuityMs) : this.referenceTs
+        this.baseTs = (timestampOffset(chunk, reference) ?? 0n) + BigInt(segment?.offsetMs ?? 0)
         continue
       }
 
@@ -133,14 +141,16 @@ export default class IWebVttFormat extends IFormat {
 
       const timing = /^((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{1,3})[ \t]+-->[ \t]+((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{1,3})(?:[ \t]+(.*))?$/.exec(lines.shift()?.trim() || '')
       if (!timing) continue
-      const startTs = time.hhColonDDColonSSDotMill2Int64(timing[1]) + this.baseTs
-      const endTs = time.hhColonDDColonSSDotMill2Int64(timing[2]) + this.baseTs
-      if (endTs <= startTs) continue
-      this.referenceTs = startTs
+      const start = time.hhColonDDColonSSDotMill2Int64(timing[1]) + this.baseTs
+      const end = time.hhColonDDColonSSDotMill2Int64(timing[2]) + this.baseTs
+      if (end <= start) continue
+      this.referenceTs = start
+      const shift = discontinuityOffset(segment, start, end)
+      const startTs = start + shift, endTs = end + shift
       options = timing[3]
-      const context = mapInlineTimes(lines.join('\n').trim(), this.baseTs)
+      const context = mapInlineTimes(lines.join('\n').trim(), this.baseTs + shift)
 
-      if (!context) {
+      if (!context || this.overlap.repeated(segment, startTs, endTs, context, options, identifier)) {
         continue
       }
       return {
@@ -182,6 +192,10 @@ export default class IWebVttFormat extends IFormat {
     this.index = 0
 
     const styles: { style: string, pos: int64 }[] = []
+    stream.metadata[AVStreamMetadataKey.STYLES] = styles
+    // A live playlist can have many empty caption segments. Its signature
+    // is enough to open the route without waiting for the first dialogue.
+    if (formatContext.subtitleSegmentAt) return 0
 
     let lastStartTs = 0n
 
@@ -215,7 +229,6 @@ export default class IWebVttFormat extends IFormat {
       }
     }
     catch (error) {}
-    stream.metadata[AVStreamMetadataKey.STYLES] = styles
     return 0
   }
 
@@ -300,6 +313,8 @@ export default class IWebVttFormat extends IFormat {
       this.baseTs = 0n
       this.nextSegment = false
       this.referenceTs = seekTime
+      this.segmentId = undefined
+      this.overlap = new SubtitleOverlap()
       this.index = 0
       return 0n
     }

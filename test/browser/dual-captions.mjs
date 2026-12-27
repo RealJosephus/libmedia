@@ -64,6 +64,23 @@ async function prepare() {
   ].join('\n'))
   const hls = await readFile(join(root, 'movie.m3u8'), 'utf8')
   await write('partial.m3u8', hls.replace('URI="en.m3u8"', 'URI="missing.m3u8"'))
+  await write('restart.m3u8', hls.replace('URI="en.m3u8"', 'URI="restart-en.m3u8"'))
+  const reset = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:3', '#EXT-X-MEDIA-SEQUENCE:0']
+  for (let i = 0; i < 6; i++) {
+    if (i === 2) reset.push('#EXT-X-DISCONTINUITY')
+    reset.push('#EXTINF:3,', 'restart-' + i + '.vtt')
+    const cue = i < 2
+      ? 'WEBVTT\n\n00:00:00.000 --> 00:00:04.800\nen 0\n\n00:00:01.000 --> 00:00:05.000\nOther speaker'
+      : 'WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:' + (i - 2) * 270000
+        + '\n\n00:00:00.000 --> 00:00:03.000\nen ' + i
+    await write('restart-' + i + '.vtt', cue)
+    const period = i < 3 ? 0 : 1, base = i % 3 * 3, presentation = base + period * 2
+    await write('period-' + period + '-' + (i % 3 + 1) + '.vtt', 'WEBVTT\n\n' + stamp(base) + ' --> ' + stamp(base + 3) + '\nen ' + i)
+    await write('period-' + period + '-' + (i % 3 + 1) + '.ttml',
+      '<tt xmlns="http://www.w3.org/ns/ttml"><body>\n<div><p begin="' + stamp(presentation) + '" end="' + stamp(presentation + 3)
+        + '">fr ' + i + '</p></div>\n</body></tt>')
+  }
+  await write('restart-en.m3u8', [...reset, '#EXT-X-ENDLIST', ''].join('\n'))
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-f', 'dash', '-seg_duration', '3', 'video.mpd'])
   const manifest = await readFile(join(root, 'video.mpd'), 'utf8')
   const text = ['en', 'fr'].map((lang, i) =>
@@ -71,6 +88,17 @@ async function prepare() {
     + '" bandwidth="200"><SegmentTemplate startNumber="1" timescale="1" duration="3" media="' + lang
     + '-$Number$.vtt"/></Representation></AdaptationSet>').join('\n')
   await write('movie.mpd', manifest.replace('</Period>', text + '</Period>'))
+  const periods = [0, 1].map(n =>
+    '<Period id="' + n + '" start="PT' + n * 9 + 'S" duration="PT9S">'
+    + '<AdaptationSet contentType="video" mimeType="video/mp4"><Representation id="0" codecs="avc1.42C01E" width="320" height="180" bandwidth="200000">'
+    + '<SegmentTemplate initialization="init-stream0.m4s" media="chunk-stream0-$Number%05d$.m4s" startNumber="' + (n * 3 + 1)
+    + '" timescale="1" duration="3"/></Representation></AdaptationSet>'
+    + '<AdaptationSet contentType="text" mimeType="text/vtt" lang="en"><Representation id="english" bandwidth="200">'
+    + '<SegmentTemplate media="period-' + n + '-$Number$.vtt" timescale="1" duration="3"/></Representation></AdaptationSet>'
+    + '<AdaptationSet contentType="text" mimeType="application/ttml+xml" lang="fr"><Representation id="french" bandwidth="200">'
+    + '<SegmentTemplate media="period-' + n + '-$Number$.ttml" timescale="1000" duration="3000" presentationTimeOffset="' + (n * 2000)
+    + '"/></Representation></AdaptationSet></Period>')
+  await write('periods.mpd', '<MPD type="static" mediaPresentationDuration="PT18S" minBufferTime="PT1S">' + periods.join('') + '</MPD>')
 }
 
 before(async () => {
@@ -234,7 +262,8 @@ test('AVI DXSB and DXSA use packet clocks through independent seeks and reopenin
     await page.evaluate(() => player.destroy())
   })
 
-for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3u8', true], ['movie.mpd', true]]) {
+for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3u8', true], ['movie.mpd', true],
+  ['restart.m3u8', true], ['periods.mpd', true]]) {
   test(file + (mse ? ' MediaSource' : ' software') + ' shares one clock between independently selected subtitles',
     { timeout: 75000 }, async t => {
       const page = await browser.newPage()
@@ -280,6 +309,11 @@ for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3
       }
       const seek = ms => page.evaluate(async ms => { if (await player.seek(BigInt(ms)) < 0n) throw Error('seek failed') }, ms)
       await expectPair('en 0', 'fr 0')
+      if (file === 'restart.m3u8') {
+        await seek(3500)
+        await page.waitForFunction(() => player.readTextSubtitles(0, 6500).some(cue => cue.text === 'en 2'))
+        assert.deepEqual(await page.evaluate(() => player.readTextSubtitles(0, 3500).map(cue => cue.text)), ['en 0', 'Other speaker'])
+      }
       await seek(10400)
       await expectPair('en 3', 'fr 3')
       await page.evaluate(async () => { player.setSubtitleDelay(3200, 1); await player.setSubtitleEnable(true, 1) })
@@ -336,6 +370,12 @@ for (const [file, mse] of [['movie.mkv', false], ['movie.mkv', true], ['movie.m3
         await page.waitForFunction(() => player.readAssDialogues(-1, 0)?.dialogues.includes('Styled line'))
         await page.evaluate(() => player.setSubtitleEnable(false, 1))
         assert.ok(await page.evaluate(() => player.readAssDialogues(-1, 0).dialogues.includes('Styled line')))
+      }
+      else if (file === 'periods.mpd') {
+        assert.ok(reads.includes('period-1-1.ttml') && reads.includes('period-1-1.vtt'))
+      }
+      else if (file === 'restart.m3u8') {
+        assert.ok(reads.includes('restart-3.vtt') && reads.includes('fr-4.vtt'))
       }
       else {
         for (const language of ['en', 'fr']) assert.ok(reads.some(name => name === language + '-4.vtt'))

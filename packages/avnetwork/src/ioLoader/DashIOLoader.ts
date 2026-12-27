@@ -29,7 +29,7 @@ import { object, logger, getTimestamp, type Data } from '@libmedia/common'
 import { IOError, type Uint8ArrayInterface } from '@libmedia/common/io'
 
 import dashParser from '@libmedia/avprotocol/dash/parser'
-import type { MPDMediaList, Segment } from '@libmedia/avprotocol/dash/type'
+import type { MPDMediaList, Segment, Media } from '@libmedia/avprotocol/dash/type'
 
 import type { FetchInfo } from './FetchIOLoader'
 import FetchIOLoader from './FetchIOLoader'
@@ -52,7 +52,8 @@ interface Resource {
   segmentIndex: number
   currentUri: string
   selectedIndex: number
-  segments: { url: string, pending?: boolean, duration?: number}[]
+  segments: { url: string, pending?: boolean, duration?: number, source?: Segment }[]
+  currentSubtitle?: Segment
   initSegmentPadding: string
   initedSegment: string
   sleep: Sleep
@@ -74,7 +75,8 @@ export default class DashIOLoader extends IOLoader {
   private audioResource: Resource
   private videoResource: Resource
   private subtitleResource: Resource
-  private subtitleChannels = new Map<string, { resource: Resource, id: string, language?: string }>()
+  private subtitleOrigin: Pick<Media, 'id' | 'lang' | 'mimeType' | 'codecs'>[] = []
+  private subtitleChannels = new Map<string, { resource: Resource, origin: number }>()
 
   private aborted: boolean
   private signal: AbortController
@@ -142,21 +144,36 @@ export default class DashIOLoader extends IOLoader {
     }
     const initial = !resource.segments.length || resource.initedSegment !== media.initSegment
     if (this.options.isLive && initial) this.addIgnoreSegment(resource, parts, this.minBuffer)
-    resource.segments = parts.map(segment => ({ url: segment.url, pending: segment.pending, duration: segment.segmentDuration }))
-    if (media.initSegment && (!this.options.isLive || initial)) resource.segments.unshift({ url: media.initSegment })
-    resource.initedSegment = media.initSegment
+    resource.segments = parts.map(source => ({ url: source.url, pending: source.pending, duration: source.segmentDuration, source }))
+    if (this.options.isLive) {
+      if (media.initSegment && initial) resource.segments.unshift({ url: media.initSegment })
+      resource.initedSegment = media.initSegment
+    }
+  }
+
+  private subtitleIndex(origin: number) {
+    const expected = this.subtitleOrigin[origin]
+    if (!expected) return -1
+    return this.mediaPlayList.mediaList.subtitle.findIndex(media => media.id === expected.id && media.lang === expected.lang
+      && media.mimeType === expected.mimeType && media.codecs === expected.codecs)
+  }
+
+  public getSubtitleSegment(key: string) {
+    return this.subtitleChannels.get(key)?.resource.currentSubtitle?.clock
   }
 
   public async openSubtitleChannel(key: string, index: number, language?: string, title?: string) {
     const tracks = this.mediaPlayList?.mediaList.subtitle
     if (!tracks || this.aborted || this.subtitleChannels.has(key)) return false
+    const origin = index
+    index = this.subtitleIndex(origin)
     const media = tracks[index]
     if (!media || language && media.lang !== language || title && media.codecs !== title) return false
     const resource = this.createResource(AVMediaType.AVMEDIA_TYPE_SUBTITLE)
     resource.selectedIndex = index
     this.refreshSubtitle(resource)
     if (!resource.segments.length) return false
-    this.subtitleChannels.set(key, { resource, id: media.id, language: media.lang })
+    this.subtitleChannels.set(key, { resource, origin })
     return true
   }
 
@@ -390,8 +407,8 @@ export default class DashIOLoader extends IOLoader {
         }
         this.refreshSubtitle(this.subtitleResource)
       }
-      this.subtitleChannels.forEach(({ resource, id, language }) => {
-        const index = this.mediaPlayList.mediaList.subtitle.findIndex(media => media.id === id && media.lang === language)
+      this.subtitleChannels.forEach(({ resource, origin }) => {
+        const index = this.subtitleIndex(origin)
         if (index < 0) {
           resource.closed = true
           return
@@ -450,6 +467,7 @@ export default class DashIOLoader extends IOLoader {
     this.aborted = false
 
     await this.fetchMediaPlayList()
+    this.subtitleOrigin = this.mediaPlayList.mediaList.subtitle.map(({ id, lang, mimeType, codecs }) => ({ id, lang, mimeType, codecs }))
 
     return 0
   }
@@ -517,6 +535,7 @@ export default class DashIOLoader extends IOLoader {
       }
 
       resource.currentUri = segments[0].url
+      resource.currentSubtitle = segments[0].source
       if (this.options.isLive && segments[0].pending) {
         if (resource.lastPendingSegmentFetchTs) {
           const wait = resource.lastPendingSegmentDuration
@@ -557,6 +576,14 @@ export default class DashIOLoader extends IOLoader {
         loop: false,
         enableBandwidthReader: resource.type === AVMediaType.AVMEDIA_TYPE_VIDEO
       }))
+      if (resource.type === AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+        const segment = resource.segments[resource.segmentIndex]?.source
+        resource.currentSubtitle = segment
+        if (segment?.initialization && resource.initedSegment !== segment.initialization) {
+          resource.initSegmentPadding = segment.initialization
+          resource.initedSegment = segment.initialization
+        }
+      }
       if (resource.initSegmentPadding) {
         await resource.loader.open(
           object.extend({}, this.info, {
@@ -626,7 +653,8 @@ export default class DashIOLoader extends IOLoader {
       if (segmentList?.length) {
         index = -1
         for (let i = 0; i < segmentList.length; i++) {
-          if (seekTime >= segmentList[i].start * 1000 && seekTime < segmentList[i].end * 1000) {
+          if ((resource.type === AVMediaType.AVMEDIA_TYPE_SUBTITLE || seekTime >= segmentList[i].start * 1000)
+            && seekTime < segmentList[i].end * 1000) {
             index = i
             break
           }
@@ -634,6 +662,13 @@ export default class DashIOLoader extends IOLoader {
         if (index === -1) {
           index = segmentList.length - 1
         }
+      }
+      if (resource.type === AVMediaType.AVMEDIA_TYPE_SUBTITLE && !this.options.isLive) {
+        resource.segmentIndex = index
+        resource.initSegmentPadding = null
+        resource.initedSegment = ''
+        resource.currentSubtitle = null
+        return
       }
       resource.segmentIndex = index + (mediaList[resource.selectedIndex].initSegment ? 1 : 0)
       let initSegment = ''
@@ -895,37 +930,16 @@ export default class DashIOLoader extends IOLoader {
       && index < this.mediaPlayList.mediaList.subtitle.length
     ) {
       this.subtitleResource.selectedIndex = index
-      const media = this.mediaPlayList.mediaList.subtitle[this.subtitleResource.selectedIndex]
-      if (media.file) {
-        this.subtitleResource.segments = [{
-          url: media.file
-        }]
+      const media = this.mediaPlayList.mediaList.subtitle[index]
+      const resource = this.subtitleResource
+      if (this.options.isLive && media.mediaSegments) {
+        const current = media.mediaSegments.findIndex(segment => segment.url === resource.currentUri)
+        this.addHistory(resource, media.mediaSegments, current + 1)
       }
-      else {
-        if (this.options.isLive) {
-          let segmentIndex = this.subtitleResource.segmentIndex
-          this.subtitleResource.segments.find((s, i) => {
-            if (s.url === this.subtitleResource.currentUri) {
-              segmentIndex = i
-              return true
-            }
-          })
-          this.addHistory(this.subtitleResource, media.mediaSegments, segmentIndex + 1)
-        }
-        this.subtitleResource.segments = [{ url: media.initSegment }].concat(media.mediaSegments.map((s) => {
-          return {
-            url: s.url,
-            pending: s.pending,
-            duration: s.segmentDuration
-          }
-        }))
-        this.subtitleResource.initSegmentPadding = media.initSegment
-      }
-      if (media.mediaSegments
-        && (this.subtitleResource.segmentIndex - (media.initSegment ? 1 : 0)) < media.mediaSegments.length - 1
-      ) {
-        return media.mediaSegments[this.subtitleResource.segmentIndex + (media.initSegment ? 0 : 1)].start
-      }
+      resource.initedSegment = ''
+      resource.initSegmentPadding = null
+      this.refreshSubtitle(resource)
+      return media.mediaSegments?.[resource.segmentIndex + 1]?.start ?? -1
     }
     return -1
   }

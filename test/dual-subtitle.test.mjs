@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { deflateSync } from 'node:zlib'
+import { discontinuityOffset, subtitleLine, SubtitleOverlap } from '../packages/avformat/src/formats/subtitleSegment.ts'
+import SubtitleSegmentIndex from '../packages/avpipeline/src/SubtitleSegmentIndex.ts'
+import { bindSubtitlePeriod, sameSubtitle } from '../packages/avprotocol/src/dash/subtitlePeriod.ts'
+import { SubtitlePlaylistClock } from '../packages/avnetwork/src/ioLoader/hlsSegment.ts'
 import { decodeSubtitleData, subtitleEncodings } from '../packages/avformat/src/formats/matroska/subtitleCompression.ts'
 import TextSubtitleBuffer from '../packages/avplayer/src/subtitle/TextSubtitleBuffer.ts'
 import AssDialogueBuffer from '../packages/avplayer/src/subtitle/AssDialogueBuffer.ts'
@@ -9,6 +13,79 @@ import SubtitlePacketHistory from '../packages/avpipeline/src/SubtitlePacketHist
 import { subtitlesAtSeek } from '../packages/avformat/src/formats/matroska/subtitleCues.ts'
 import { xsubTimes, xsubWindow } from '../packages/avformat/src/formats/avi/xsub.ts'
 import { timestampOffset, mapInlineTimes, mp4Cues, webmCue } from '../packages/avformat/src/formats/webvtt/cues.ts'
+
+test('read-ahead never changes a cue clock or joins an unterminated UTF-8 line to the next subtitle header', async () => {
+  const segments = new SubtitleSegmentIndex()
+  const first = { id: 'a', offsetMs: 0 }, second = { id: 'b', offsetMs: 3000 }
+  const bytes = Buffer.from('一句')
+  const chunks = [[bytes.subarray(0, 4), first], [bytes.subarray(4), first],
+    [Buffer.from('WEBVTT\r'), second], [Buffer.from('\n\n'), second]]
+  let pos = 0, pointer = 0, data = Buffer.alloc(0)
+  const reader = {
+    getPos: () => BigInt(pos),
+    getBuffer: () => data,
+    getPointer: () => pointer,
+    remainingLength: () => data.length - pointer,
+    flush: () => {
+      const [next, info] = chunks.shift()
+      data = next
+      pointer = 0
+      segments.append(next.length, info)
+    },
+    readBuffer(count) {
+      const result = data.subarray(pointer, pointer + count)
+      this.skip(count)
+      return result
+    },
+    readUint8() { return this.readBuffer(1)[0] },
+    peekUint8() {
+      if (!this.remainingLength()) this.flush()
+      return data[pointer]
+    },
+    skip(n) { pointer += n; pos += n }
+  }
+  const context = { ioReader: reader, subtitleSegmentAt: p => segments.at(p) }
+  assert.equal(await subtitleLine(context, () => false), '一句')
+  assert.equal(segments.at(0n).until, 6n)
+  assert.equal(await subtitleLine(context, () => false), 'WEBVTT')
+  assert.equal(segments.at(6n).offsetMs, 3000)
+  assert.equal(await subtitleLine(context, () => false), '')
+  segments.reset(9100n)
+  segments.append(8, first)
+  assert.equal(segments.at(9100n).id, 'a')
+})
+
+test('HLS captions preserve the discontinuity epoch, absolute cues and overlapping voices in a moving window', () => {
+  const clock = new SubtitlePlaylistClock()
+  const parts = [0, 1, 2, 3].map(i => ({ mediaSequenceExact: String(i), duration: 3, discontinuity: i === 1,
+    discontinuitySequence: i ? 4 : 3 }))
+  const first = clock.read(parts, parts[0])
+  const second = clock.read(parts, parts[1])
+  const third = clock.read(parts.slice(1), parts[2])
+  assert.equal(third.startMs, 6000)
+  assert.equal(third.discontinuityMs, 3000)
+  assert.equal(discontinuityOffset(third, 3000n, 6000n), 3000n)
+  assert.equal(discontinuityOffset(third, 6000n, 9000n), 0n)
+  const overlap = new SubtitleOverlap()
+  for (const [segment, expected] of [[first, false], [second, true], [third, true]]) {
+    for (const voice of ['voice 1', 'voice 2']) assert.equal(overlap.repeated(segment, 0n, 8100n, voice), expected)
+  }
+  assert.equal(overlap.repeated(third, 0n, 8100n, 'voice 1', 'line:10%'), false)
+})
+
+test('DASH clock and initialization follow each Period and presentationTimeOffset without merging unrelated tracks', () => {
+  const track = { id: 'en', lang: 'en', mimeType: 'application/mp4', codecs: 'wvtt', initSegment: 'next.mp4',
+    mediaSegments: [{ start: 10, end: 13, idx: 4, url: 'caption.m4s' }] }
+  bindSubtitlePeriod(track, 30, 12, 10, true)
+  const part = track.mediaSegments[0]
+  assert.deepEqual([part.start, part.end, part.clock.offsetMs, part.initialization], [30, 33, 20000, 'next.mp4'])
+  assert.ok(sameSubtitle(track, { ...track, initSegment: 'earlier.mp4' }))
+  assert.ok(!sameSubtitle(track, { ...track, lang: 'de' }))
+  assert.ok(!sameSubtitle(track, { ...track, codecs: 'stpp' }))
+  const file = { file: 'cc.vtt', mimeType: 'text/vtt' }
+  bindSubtitlePeriod(file, 18, 12, 0, false)
+  assert.deepEqual([file.mediaSegments[0].start, file.mediaSegments[0].end], [18, 30])
+})
 
 test('Matroska seek replays only the missing prefix before the pending and ordinary demux windows', () => {
   const cues = [

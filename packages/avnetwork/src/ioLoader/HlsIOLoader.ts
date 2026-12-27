@@ -37,7 +37,7 @@ import type { MasterPlaylist, MediaPlaylist, Playlist, Segment } from '@libmedia
 import type { FetchInfo } from './FetchIOLoader'
 import FetchIOLoader from './FetchIOLoader'
 import AESDecryptPipe from '../bsp/aes/AESDecryptPipe'
-import { initSectionId, segmentIV, segmentRange, subtitleRenditionIndex } from './hlsSegment'
+import { initSectionId, segmentIV, segmentRange, subtitleRenditionIndex, SubtitlePlaylistClock } from './hlsSegment'
 
 function getFetchParams(info: FetchInfo) {
   const params: Data = {
@@ -120,6 +120,12 @@ class MediaLoader {
 
   private segmentIndex: number
   private currentSegment: Segment
+  private subtitleClock?: SubtitlePlaylistClock
+
+  public getSubtitleSegment() {
+    this.subtitleClock ??= new SubtitlePlaylistClock()
+    return this.subtitleClock.read(this.mediaPlayList.segments, this.currentSegment)
+  }
 
   private loader: FetchIOLoader
 
@@ -689,6 +695,10 @@ export default class HlsIOLoader extends IOLoader {
     finally {
       this.openingSubtitles.delete(key)
     }
+  }
+
+  public getSubtitleSegment(key: string) {
+    return this.subtitleChannels.get(key)?.loader.getSubtitleSegment()
   }
 
   public async closeSubtitleChannel(key: string) {

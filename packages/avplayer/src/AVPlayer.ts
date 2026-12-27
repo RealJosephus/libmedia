@@ -1557,7 +1557,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private async positionSubtitle(source: SubtitleSource, position: bigint) {
-    if (source.kind === 'embedded') {
+    if (source.kind === 'embedded' || source.kind === 'rendition' && this.isLive_) {
       await AVPlayer.DemuxerThread.replaySubtitle(source.taskId, source.stream.index, position)
     }
     else if (source.kind === 'external' || !this.isLive_) {

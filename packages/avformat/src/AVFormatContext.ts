@@ -106,6 +106,16 @@ class AVFormatContextInterval {
 }
 
 export interface AVIFormatContext {
+  /** Optional per-resource clock, present only on independent subtitle channels. */
+  subtitleSegmentAt?: (position: bigint) => {
+    id: string
+    startMs: number
+    endMs: number
+    offsetMs: number
+    discontinuityMs?: number
+    mimeType?: string
+    until?: bigint
+  }
   metadata: Record<string, any>
   streams: AVStream[]
   streamGroups: AVStreamGroup[]

@@ -176,7 +176,12 @@ export default class IOPipeline extends Pipeline {
             if (len > 0) {
               task.stats.bufferReceiveBytes += static_cast<int64>(len)
             }
-            ipcPort.reply(request, len)
+            const channel = ioloaderOptions?.subtitleChannel
+            if (len > 0 && channel && (task.type === IOType.HLS || task.type === IOType.DASH)) {
+              const segment = (ioLoader as DashIOLoader | HlsIOLoader).getSubtitleSegment(channel)
+              ipcPort.reply(request, { len, segment })
+            }
+            else ipcPort.reply(request, len)
           }
           catch (error) {
             if (!this.tasks.has(options.taskId)) {

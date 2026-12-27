@@ -26,6 +26,7 @@
 import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
 import firstUnexpiredCue from './subtitleSeek'
+import { subtitleLine, SubtitleOverlap } from './subtitleSegment'
 
 import { memcpyFromUint8Array } from '@libmedia/cheap'
 
@@ -63,6 +64,7 @@ export default class ITtmlFormat extends IFormat {
     region: string
   }[]
   private index: int32
+  private overlap = new SubtitleOverlap()
 
   constructor() {
     super()
@@ -72,6 +74,30 @@ export default class ITtmlFormat extends IFormat {
     this.queue = []
   }
 
+  private async readDocument(formatContext: AVIFormatContext) {
+    const reader = formatContext.ioReader
+    if (!reader.remainingLength()) await reader.flush(1)
+    const segment = formatContext.subtitleSegmentAt?.(reader.getPos())
+    const lines: string[] = []
+    let size = 0
+    while (true) {
+      const line = await subtitleLine(formatContext, () => reader.error === IOError.END)
+      size += line.length + 1
+      if (size > 16 * 1024 * 1024) throw Error('Oversized TTML document')
+      lines.push(line)
+      if (/<\/tt\s*>/.test(line)) break
+      if (segment?.until != null && reader.getPos() >= segment.until) throw Error('Incomplete TTML document')
+    }
+    const result = ttml.parse(lines.join('\n'))
+    const shift = BigInt(segment?.offsetMs ?? 0)
+    this.queue = result.queue.filter(cue => {
+      cue.pts += shift
+      return !this.overlap.repeated(segment, cue.pts, cue.pts + cue.duration, cue.context, cue.region)
+    })
+    this.index = 0
+    return result.head
+  }
+
   public async readHeader(formatContext: AVIFormatContext): Promise<number> {
     const stream = formatContext.createStream()
     stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_TTML
@@ -79,29 +105,22 @@ export default class ITtmlFormat extends IFormat {
     stream.timeBase.den = 1000
     stream.timeBase.num = 1
 
-    let xml = ''
-
-    if (formatContext.ioReader.flags & IOFlags.SEEKABLE) {
-      const fileSize = await formatContext.ioReader.fileSize()
-      xml = await formatContext.ioReader.readString(static_cast<int32>(fileSize))
+    let head: unknown
+    if (formatContext.ioReader.flags & IOFlags.SLICE || !(formatContext.ioReader.flags & IOFlags.SEEKABLE)) {
+      head = await this.readDocument(formatContext)
     }
     else {
-      try {
-        xml += await formatContext.ioReader.readLine() + '\n'
-      }
-      catch (e) {}
-    }
-
-    if (text) {
+      const fileSize = await formatContext.ioReader.fileSize()
+      const xml = await formatContext.ioReader.readString(static_cast<int32>(fileSize))
       const result = ttml.parse(xml)
       this.queue = result.queue
-      if (result.head) {
-        const header = JSON.stringify(result.head)
-        const data = text.encode(header)
-        stream.codecpar.extradata = avMalloc(data.length)
-        memcpyFromUint8Array(stream.codecpar.extradata, data.length, data)
-        stream.codecpar.extradataSize = data.length
-      }
+      head = result.head
+    }
+    if (head) {
+      const data = text.encode(JSON.stringify(head))
+      stream.codecpar.extradata = avMalloc(data.length)
+      memcpyFromUint8Array(stream.codecpar.extradata, data.length, data)
+      stream.codecpar.extradataSize = data.length
     }
     this.index = 0
     return 0
@@ -109,7 +128,10 @@ export default class ITtmlFormat extends IFormat {
 
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
 
-    if (!this.queue.length) {
+    if (formatContext.ioReader.flags & IOFlags.SLICE) {
+      while (this.index >= this.queue.length) await this.readDocument(formatContext)
+    }
+    else if (!this.queue.length) {
       return errorType.DATA_INVALID
     }
     if (this.index >= this.queue.length) {
@@ -140,6 +162,13 @@ export default class ITtmlFormat extends IFormat {
   public async seek(formatContext: AVIFormatContext, stream: AVStream, timestamp: int64, flags: int32): Promise<int64> {
     if (flags & AVSeekFlags.BYTE) {
       return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)
+    }
+    if (flags & AVSeekFlags.TIMESTAMP && formatContext.ioReader.flags & IOFlags.SLICE) {
+      await formatContext.ioReader.seek(timestamp, true)
+      this.index = 0
+      this.queue = []
+      this.overlap = new SubtitleOverlap()
+      return 0n
     }
     this.index = firstUnexpiredCue(this.queue, timestamp, cue => cue.pts + cue.duration)
     return 0n

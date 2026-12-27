@@ -4,6 +4,7 @@
  */
 
 import type { MPD, MPDMediaList, Period, Protection, SegmentTemplate } from './type'
+import { bindSubtitlePeriod, sameSubtitle } from './subtitlePeriod'
 
 import {
   xml2Json,
@@ -100,7 +101,7 @@ function joinPath(base: string, path: string) {
   return base + path
 }
 
-function parsePeriod(result: MPD, period: Period, url: string) {
+function parsePeriod(result: MPD, period: Period, url: string, periodStart = 0, periodEnd?: number) {
   const list: MPDMediaList = {
     mediaList: {
       audio: [],
@@ -148,6 +149,9 @@ function parsePeriod(result: MPD, period: Period, url: string) {
   }
   if (period?.duration) {
     list.duration = durationConvert(period.duration)
+  }
+  else if (periodEnd != null && periodEnd > periodStart) {
+    list.duration = periodEnd - periodStart
   }
   if (period.BaseURL) {
     MpdBaseURL = joinPath(MpdBaseURL, is.string(period.BaseURL) ? period.BaseURL : period.BaseURL.value)
@@ -227,6 +231,7 @@ function parsePeriod(result: MPD, period: Period, url: string) {
       }
       repID.push(rItem.id)
       let initSegment = ''
+      const segmentList = rItem.SegmentList ?? asItem.SegmentList
       const mediaSegments = []
       let timescale = 0
       let duration = list.duration
@@ -282,8 +287,9 @@ function parsePeriod(result: MPD, period: Period, url: string) {
       }
       const subtitle = contentType === 'text' || mimeType === 'text/vtt' || mimeType === 'application/ttml+xml'
         || mimeType === 'application/mp4'
-      if (rItem.SegmentBase || (subtitle && rItem.BaseURL && !rItem.SegmentTemplate
-        && !asItem.SegmentTemplate && !rItem.SegmentList)) {
+      if (subtitle) codecs = rItem.codecs ?? asItem.codecs ?? ''
+      if (rItem.SegmentBase || (subtitle && (rItem.BaseURL || asItem.BaseURL) && !rItem.SegmentTemplate
+        && !asItem.SegmentTemplate && !segmentList)) {
         if (mimeType === 'video/mp4' || contentType === 'video') {
           list.mediaList.video.push({
             id: rItem.id,
@@ -330,6 +336,7 @@ function parsePeriod(result: MPD, period: Period, url: string) {
             protection,
             lang
           })
+          bindSubtitlePeriod(list.mediaList.subtitle[list.mediaList.subtitle.length - 1], periodStart, list.duration, 0, false)
         }
       }
       else {
@@ -428,16 +435,18 @@ function parsePeriod(result: MPD, period: Period, url: string) {
             }
           }
         }
-        else if (rItem.SegmentList) {
-          const segmentList = is.array(rItem.SegmentList.SegmentURL) ? rItem.SegmentList.SegmentURL : [rItem.SegmentList.SegmentURL]
+        else if (segmentList) {
+          const urls = is.array(segmentList.SegmentURL) ? segmentList.SegmentURL : [segmentList.SegmentURL]
+          initSegment = segmentList.Initialization?.sourceURL
+          timescale = parseFloat(segmentList.timescale || '1')
           let startTime = 0
-          let duration = parseFloat(rItem.SegmentList.duration)
-          for (let i = 0; i < segmentList.length; i++) {
+          const duration = parseFloat(segmentList.duration)
+          for (let i = 0; i < urls.length; i++) {
             mediaSegments.push({
               idx: i,
               start: startTime / timescale,
               end: (startTime + duration) / timescale,
-              url: baseURL + segmentList[i].media,
+              url: joinPath(baseURL, urls[i].media),
               segmentDuration: duration / timescale
             })
             startTime += duration
@@ -498,6 +507,8 @@ function parsePeriod(result: MPD, period: Period, url: string) {
             protection,
             lang
           })
+          bindSubtitlePeriod(list.mediaList.subtitle[list.mediaList.subtitle.length - 1], periodStart, list.duration,
+            ST?.presentationTimeOffset ? Number(ST.presentationTimeOffset) / timescale : 0, !!ST?.SegmentTimeline)
         }
       }
     })
@@ -516,12 +527,19 @@ export default function parser(xml: string, url: string) {
   const result = parseMPD(xml).MPD
   if (result.type === 'dynamic') {
     const period = is.array(result.Period) ? result.Period[result.Period.length - 1] : result.Period
-    return parsePeriod(result, period, url)
+    return parsePeriod(result, period, url, period.start ? durationConvert(period.start) : 0)
   }
   else {
     const periods = is.array(result.Period) ? result.Period : [result.Period]
-    const list = periods.map((period) => {
-      return parsePeriod(result, period, url)
+    let elapsed = 0
+    const list = periods.map((period, index) => {
+      const start = period.start ? durationConvert(period.start) : elapsed
+      const next = periods[index + 1]
+      const end = next?.start ? durationConvert(next.start)
+        : !next && result.mediaPresentationDuration ? durationConvert(result.mediaPresentationDuration) : undefined
+      const parsed = parsePeriod(result, period, url, start, end)
+      elapsed = start + parsed.duration
+      return parsed
     })
     const mediaList: MPDMediaList = list[0]
     for (let i = 1; i < list.length; i++) {
@@ -561,17 +579,8 @@ export default function parser(xml: string, url: string) {
         }
       })
       list[i].mediaList.subtitle.forEach((subtitle) => {
-        const prev = mediaList.mediaList.subtitle.find((p) => {
-          return subtitle.lang === p.lang && (subtitle.id != null ? subtitle.id === p.id
-            : !!subtitle.initSegment && subtitle.initSegment === p.initSegment)
-        })
+        const prev = mediaList.mediaList.subtitle.find(p => sameSubtitle(subtitle, p))
         if (prev) {
-          if (prev.mediaSegments?.length && subtitle.mediaSegments?.length) {
-            subtitle.mediaSegments.forEach((s) => {
-              s.start += prev.mediaSegments[prev.mediaSegments.length - 1].end
-              s.end += prev.mediaSegments[prev.mediaSegments.length - 1].end
-            })
-          }
           prev.mediaSegments = (prev.mediaSegments || []).concat(subtitle.mediaSegments || [])
         }
         else {

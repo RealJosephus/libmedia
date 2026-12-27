@@ -36,7 +36,7 @@ import createIsobmffStreamContext from './isobmff/function/createIsobmffStreamCo
 import digital2Tag from '../function/digital2Tag'
 
 import { memcpyFromUint8Array, mapSafeUint8Array } from '@libmedia/cheap'
-import { mp4Cues } from './webvtt/cues'
+import { mapInlineTimes, mp4Cues } from './webvtt/cues'
 import writePayload from './webvtt/writePayload'
 
 import {
@@ -65,7 +65,8 @@ import {
 } from '@libmedia/avutil'
 
 import {
-  AV_MILLI_TIME_BASE_Q
+  AV_MILLI_TIME_BASE_Q,
+  ttml
 } from '@libmedia/avutil/internal'
 
 import {
@@ -441,8 +442,18 @@ export default class IIsobmffFormat extends IFormat {
       addAVPacketData(avpacket, data, len)
       await formatContext.ioReader.readBuffer(len, mapSafeUint8Array(data, len))
 
+      const segment = formatContext.subtitleSegmentAt?.(sample.pos)
+      const offset = BigInt(segment?.offsetMs ?? 0)
+      if (offset && stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+        const shift = avRescaleQ(offset, AV_MILLI_TIME_BASE_Q, stream.timeBase)
+        if (avpacket.pts !== NOPTS_VALUE_BIGINT) avpacket.pts += shift
+        if (avpacket.dts !== NOPTS_VALUE_BIGINT) avpacket.dts += shift
+      }
       if (!encryption && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_WEBVTT) {
         const cues = mp4Cues(getAVPacketData(avpacket))
+        if (offset) {
+          for (const cue of cues) cue.text = text.encode(mapInlineTimes(text.decode(cue.text), offset))
+        }
         for (let i = 1; i < cues.length; i++) {
           const simultaneous = createAVPacket()
           copyAVPacketProps(simultaneous, avpacket)
@@ -451,6 +462,20 @@ export default class IIsobmffFormat extends IFormat {
         }
         // vtte is an empty sample at the end of a cue.
         writePayload(avpacket, cues[0] || { text: Uint8Array.of(0) })
+      }
+      else if (!encryption && offset && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TTML) {
+        // stpp embeds its own media times inside the sample. Apply the same
+        // Period mapping used by raw TTML before passing individual cues on.
+        const cues = ttml.parse(text.decode(getAVPacketData(avpacket))).queue
+        for (let i = 0; i < cues.length; i++) {
+          const cue = cues[i]
+          const packet = i ? createAVPacket() : avpacket
+          if (i) copyAVPacketProps(packet, avpacket)
+          packet.dts = packet.pts = avRescaleQ(cue.pts + offset, AV_MILLI_TIME_BASE_Q, stream.timeBase)
+          packet.duration = avRescaleQ(cue.duration, AV_MILLI_TIME_BASE_Q, stream.timeBase)
+          writePayload(packet, { text: text.encode(cue.context) })
+          if (i) formatContext.interval.packetBuffer.push(packet)
+        }
       }
 
       if (stream.sideData[AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA]

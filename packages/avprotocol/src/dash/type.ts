@@ -32,6 +32,8 @@ export interface Segment {
   url: string
   segmentDuration: number
   pending: boolean
+  initialization?: string
+  clock?: { id: string, startMs: number, endMs: number, offsetMs: number, mimeType: string }
 }
 
 export interface Protection {
@@ -122,6 +124,7 @@ export interface Representation {
     }
   }
   SegmentList?: {
+    timescale?: string
     duration: string
     Initialization: {
       sourceURL: string
@@ -159,6 +162,7 @@ export interface AdaptationSet {
   duration?: string
 
   Representation: Representation | Representation[]
+  SegmentList?: Representation['SegmentList']
   SegmentTemplate?: SegmentTemplate | SegmentTemplate[]
 
   ContentProtection?: Data[]

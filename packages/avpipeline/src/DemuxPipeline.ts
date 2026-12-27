@@ -120,6 +120,7 @@ import type { TaskOptions } from './Pipeline'
 import Pipeline from './Pipeline'
 import PrefetchBudget from './PrefetchBudget'
 import SubtitlePacketHistory from './SubtitlePacketHistory'
+import SubtitleSegmentIndex, { type SubtitleSegment } from './SubtitleSegmentIndex'
 import takeAudioBatch from './takeAudioBatch'
 import { Allocator } from '@libmedia/cheap/internal'
 
@@ -224,6 +225,7 @@ export default class DemuxPipeline extends Pipeline {
       ioReader.flags |= options.flags
     }
 
+    const segments = options.ioloaderOptions?.subtitleChannel ? new SubtitleSegmentIndex() : undefined
     ioReader.onFlush = async (buffer) => {
 
       assert(buffer.byteOffset >= iBuf && buffer.byteOffset < iBuf + bufferLength)
@@ -240,9 +242,13 @@ export default class DemuxPipeline extends Pipeline {
         params.ioloaderOptions = options.ioloaderOptions
       }
       try {
-        const result = await leftIPCPort.request<int32 | Uint8Array>('read', params)
+        const result = await leftIPCPort.request<int32 | Uint8Array | { len: number, segment: SubtitleSegment }>('read', params)
         if (is.number(result)) {
           return result
+        }
+        if ('len' in result) {
+          segments?.append(result.len, result.segment)
+          return result.len
         }
         assert(result.length <= params.length)
         memcpyFromUint8Array(params.pointer, result.length, result)
@@ -264,7 +270,9 @@ export default class DemuxPipeline extends Pipeline {
         if (options.ioloaderOptions) {
           params.ioloaderOptions = options.ioloaderOptions
         }
-        return leftIPCPort.request<int32>('seek', params)
+        const ret = await leftIPCPort.request<int32>('seek', params)
+        if (ret === 0) segments?.reset(pos)
+        return ret
       }
       catch (error) {
         return IOError.INVALID_OPERATION
@@ -300,6 +308,7 @@ export default class DemuxPipeline extends Pipeline {
 
     const formatContext = createAVIFormatContext()
     formatContext.ioReader = ioReader
+    if (segments) formatContext.subtitleSegmentAt = pos => segments.at(pos)
     formatContext.ioWriter = ioWriter
 
     if (support.wasmBaseSupported) {
@@ -354,7 +363,9 @@ export default class DemuxPipeline extends Pipeline {
   public async openStream(taskId: string, maxProbeDuration: int32 = 3000) {
     const task = this.tasks.get(taskId)
     if (task) {
-      let ret = await task.leftIPCPort.request<int32>('open')
+      // Opening a late rendition must not reopen an already-drained media
+      // loader. Its channel has its own cursor on the shared master.
+      let ret = task.ioloaderOptions?.subtitleChannel ? 0 : await task.leftIPCPort.request<int32>('open')
 
       if (ret < 0) {
         logger.error(`open ioloader failed, ret: ${ret}`)
@@ -365,6 +376,9 @@ export default class DemuxPipeline extends Pipeline {
       try {
         if (task.format !== AVFormat.RTSP) {
           format = await analyzeAVFormat(task.ioReader, task.format)
+          const segment = task.formatContext.subtitleSegmentAt?.(task.ioReader.getPos())
+          if (segment?.mimeType === 'application/ttml+xml') format = AVFormat.TTML
+          if (segment?.mimeType === 'text/vtt') format = AVFormat.WEBVTT
           task.format = format
         }
         else {
@@ -574,7 +588,7 @@ export default class DemuxPipeline extends Pipeline {
 
       return demux.open(task.formatContext, {
         maxAnalyzeDuration: maxProbeDuration,
-        fastOpen: task.isLive
+        fastOpen: task.isLive || !!task.ioloaderOptions?.subtitleChannel
       })
     }
     else {
@@ -1149,7 +1163,8 @@ export default class DemuxPipeline extends Pipeline {
       }
       const media = task.formatContext.streams.some(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO
         || stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
-      if (media && task.formatContext.streams.some(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)) {
+      if ((media || isLive && task.ioloaderOptions?.subtitleChannel)
+        && task.formatContext.streams.some(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)) {
         task.subtitleHistory ??= new SubtitlePacketHistory()
       }
       const maximum = cheapConfig.HEAP_MAXIMUM * 65536
