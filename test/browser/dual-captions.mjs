@@ -9,6 +9,7 @@ import { after, before, test } from 'node:test'
 import { setTimeout as timeout } from 'node:timers/promises'
 import { chromium } from '../../.browser/node_modules/playwright/index.mjs'
 import withXsub from './avi-xsub.mjs'
+import { multiplex, statement } from '../arib-fixtures.mjs'
 
 let root, server, origin, browser
 const reads = []
@@ -51,6 +52,8 @@ async function prepare() {
     '-map', '0:v', '-map', '1:s', '-map', '2:s', '-map', '3:s', '-c:v', 'libx264', '-g', '12', '-profile:v', 'baseline',
     '-c:s', 'copy', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra',
     '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
+  ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-muxdelay', '0', '-f', 'mpegts', 'video.ts'])
+  await write('arib.ts', multiplex(await readFile(join(root, 'video.ts'))))
   ffmpeg(['-i', 'movie.mkv', '-itsoffset', '12', '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=5',
     '-map', '0:v', '-map', '1:a', '-map', '0:s:0', '-map', '0:s:1', '-c', 'copy', '-c:a', 'aac', 'late.mkv'])
   execFileSync('mkvmerge', ['-o', 'compressed.mkv', '--compression', '1:zlib', '--compression', '2:zlib',
@@ -324,6 +327,56 @@ for (const [file, blocked] of [['abort.m3u8', 'stalled.m3u8'], ['abort.mpd', 'st
       await page.evaluate(() => player.destroy())
     })
 }
+
+test('one TS PID exposes independently timed, selectable ARIB languages', { timeout: 60000 }, async t => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  page.on('console', message => { if (['error', 'warning'].includes(message.type())) t.diagnostic(message.text()) })
+  page.on('pageerror', error => t.diagnostic(error.stack))
+  await page.goto(origin)
+  const tracks = await page.evaluate(async () => {
+    const player = window.player = new AVPlayer({
+      container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+      delegateAribSubtitles: true, checkUseMSE: () => false, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+    })
+    await player.load(location.origin + '/arib.ts')
+    const tracks = player.getSubtitleStreams()
+    if (tracks.length === 2) await player.play({
+      video: true, audio: false, subtitleStreamId: tracks[0].id, secondarySubtitleStreamId: tracks[1].id
+    })
+    return tracks
+  })
+  assert.deepEqual(tracks.map(track => track.language), ['jpn', 'por'])
+  assert.ok(tracks.every(track => track.bitmapSubtitle && track.subtitleSupported))
+  await page.waitForFunction(() => Number(player.currentTime) > 400)
+  await page.evaluate(() => player.pause())
+  async function expectGroup(slot, tag, pts) {
+    const actual = await page.evaluate(async ({ slot, pts }) => {
+      let header, generation = -1
+      for (let i = 0; i < 250; i++) {
+        const update = player.readBitmapSubtitles(generation, slot)
+        if (update) {
+          if (update.invalid || update.format !== 'arib') throw Error('Invalid B24 update')
+          generation = update.generation
+          if (update.header) header = [...update.header.subarray(0, 3)]
+          const cue = update.packets.find(item => item.time === pts)
+          if (cue) return [header, [...cue.data]]
+          if (update.ended) break
+        }
+        await new Promise(resolve => setTimeout(resolve, 16))
+      }
+      throw Error('Missing B24 group at ' + pts)
+    }, { slot, pts })
+    assert.deepEqual(actual, [[tag, 0, 0], [...statement(tag, tag ? '\fOlá' : '\f日本語')]])
+  }
+  await expectGroup(0, 0, 100)
+  await expectGroup(1, 3, 200)
+  await page.evaluate(() => player.swapSubtitles())
+  await page.evaluate(() => player.seek(0n))
+  await expectGroup(0, 3, 200)
+  await expectGroup(1, 0, 100)
+  await page.evaluate(() => player.destroy())
+})
 
 test('AVI DXSB and DXSA use packet clocks through independent seeks and reopening the disabled stream',
   { timeout: 75000 }, async t => {

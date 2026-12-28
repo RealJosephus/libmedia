@@ -347,8 +347,9 @@ export default class SubtitleRender {
     const codecpar = this.options.codecpar
     const pgs = codecpar.codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
     const dvb = codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE
+    const arib = codecpar.codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION
     const xsub = codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB
-    this.bitmap = (pgs && !!this.options.delegateBitmapSubtitles) || dvb || xsub || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+    this.bitmap = (pgs && !!this.options.delegateBitmapSubtitles) || dvb || arib || xsub || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
     this.textTrack = !pgs && !this.bitmap && codecpar.codecId !== AVCodecID.AV_CODEC_ID_ASS && codecpar.codecId !== AVCodecID.AV_CODEC_ID_SSA
     if (xsub) {
       // The AVI bitmap format carries the original projection surface and
@@ -362,7 +363,7 @@ export default class SubtitleRender {
       return
     }
     if (this.bitmap) {
-      this.bitmaps.open(pgs ? 'pgs' : dvb ? 'dvb' : 'vobsub',
+      this.bitmaps.open(pgs ? 'pgs' : dvb ? 'dvb' : arib ? 'arib' : 'vobsub',
         codecpar.extradataSize ? mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize)) : undefined)
       return
     }

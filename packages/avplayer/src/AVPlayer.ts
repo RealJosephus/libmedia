@@ -282,6 +282,8 @@ export interface AVPlayerOptions {
   delegateBitmapSubtitles?: boolean
   /** The host accepts DVB subtitle PES payloads or raw DVB segments. */
   delegateDvbSubtitles?: boolean
+  /** Receives B24 data groups, with a language tag and profile prepended to the initial management header. */
+  delegateAribSubtitles?: boolean
   /** The host accepts AVI DXSA/DXSB subtitles via readBitmapSubtitles. */
   delegateXsubSubtitles?: boolean
   /**
@@ -833,10 +835,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private isBitmapSubtitle(codec: AVCodecID) {
     return codec === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE || codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
       || codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE || codec === AVCodecID.AV_CODEC_ID_XSUB
+      || codec === AVCodecID.AV_CODEC_ID_ARIB_CAPTION
   }
 
   private isCodecIdSupported(codecId: AVCodecID, codecType: AVMediaType, isMSE: boolean = false) {
     if (codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE) return !!this.options.delegateDvbSubtitles
+    if (codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION) return !!this.options.delegateAribSubtitles
     if (codecId === AVCodecID.AV_CODEC_ID_XSUB) return !!this.options.delegateXsubSubtitles
     if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE) return this.options.delegateBitmapSubtitles !== false
     if (codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE) {

@@ -167,6 +167,7 @@ export const SubtitleCodecString2CodecId = {
   'hdmv_text': AVCodecID.AV_CODEC_ID_HDMV_TEXT_SUBTITLE,
   'dvd': AVCodecID.AV_CODEC_ID_DVD_SUBTITLE,
   'dvb': AVCodecID.AV_CODEC_ID_DVB_SUBTITLE,
+  'arib_caption': AVCodecID.AV_CODEC_ID_ARIB_CAPTION,
   'eia_608': AVCodecID.AV_CODEC_ID_EIA_608
 }
 

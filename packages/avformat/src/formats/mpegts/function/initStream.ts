@@ -25,6 +25,7 @@
 
 import type { MpegtsContext, MpegtsStreamContext, PID } from '../type'
 import createMpegtsStreamContext from './createMpegtsStreamContext'
+import { aribCaptionProfile } from './arib'
 import * as mpegts from '../mpegts'
 import { opus } from '@libmedia/avutil/internal'
 
@@ -223,6 +224,15 @@ export default function initStream(formatContext: AVIFormatContext, pid: PID, st
         }
       }
     })
+  }
+
+  if (descriptorList && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_NONE) {
+    const profile = aribCaptionProfile(streamType, descriptorList)
+    if (profile !== undefined) {
+      stream.codecpar.codecType = AVMediaType.AVMEDIA_TYPE_SUBTITLE
+      stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_ARIB_CAPTION
+      stream.codecpar.profile = profile
+    }
   }
 
   let filter: AVBSFilter

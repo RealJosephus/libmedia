@@ -1,4 +1,4 @@
-export type BitmapSubtitleType = 'pgs' | 'vobsub' | 'dvb' | 'xsub'
+export type BitmapSubtitleType = 'pgs' | 'vobsub' | 'dvb' | 'xsub' | 'arib'
 
 export interface BitmapSubtitlePacket {
   time: number

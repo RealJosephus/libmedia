@@ -38,6 +38,7 @@ import type { PES, TSPacket } from './mpegts/struct'
 import { TSSliceQueue } from './mpegts/struct'
 import IFormat from './IFormat'
 import initStream, { getStreamTypeByPid } from './mpegts/function/initStream'
+import { AribCaptionAssembler } from './mpegts/function/arib'
 import seekInBytes from '../function/seekInBytes'
 
 import { memcpyFromUint8Array, mapSafeUint8Array, memcpy } from '@libmedia/cheap'
@@ -47,6 +48,7 @@ import {
   AVSeekFlags,
   AVMediaType,
   AVCodecID,
+  AVStreamMetadataKey,
   type AVPacket,
   type AVStream,
   avMalloc,
@@ -93,6 +95,8 @@ export default class IMpegtsFormat extends IFormat {
 
   private context: MpegtsContext
 
+  private captions = new Map<number, { assembler: AribCaptionAssembler, channels: Map<number, AVStream> }>()
+
   private firstTSPacketPos: int64
 
   private cacheAVPacket: pointer<AVPacket>
@@ -113,6 +117,7 @@ export default class IMpegtsFormat extends IFormat {
   }
 
   public async destroy(formatContext: AVIFormatContext) {
+    this.captions.clear()
     if (this.cacheAVPacket) {
       destroyAVPacket(this.cacheAVPacket)
       this.cacheAVPacket = nullptr
@@ -396,6 +401,51 @@ export default class IMpegtsFormat extends IFormat {
     return 0
   }
 
+  private handleCaptions(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>, pes: PES, stream: AVStream) {
+    const pid = (stream.privData as MpegtsStreamContext).pid
+    if (!this.captions.has(pid)) {
+      this.captions.set(pid, { assembler: new AribCaptionAssembler(), channels: new Map() })
+    }
+    const { assembler, channels } = this.captions.get(pid)
+    let emitted = false
+    for (const group of assembler.read(pes.payload, pes)) {
+      // The PMT describes a single PID. Language tags, not declaration order
+      // or language names, select statements and identify logical tracks.
+      if (group.languages) {
+        for (const language of group.languages) {
+          let channel = channels.get(language.tag)
+          if (!channel) {
+            channel = channels.size ? formatContext.createStream() : stream
+            if (channel !== stream) initStream(formatContext, pid, channel, this.context)
+            channels.set(language.tag, channel)
+            // Bootstrap a decoder that is opened after a seek between two
+            // periodic management broadcasts, including management DRCS.
+            const header = new Uint8Array(2 + group.data.length)
+            header[0] = language.tag
+            header[1] = stream.codecpar.profile
+            header.set(group.data, 2)
+            channel.codecpar.extradata = avMalloc(header.length)
+            memcpyFromUint8Array(channel.codecpar.extradata, header.length, header)
+            channel.codecpar.extradataSize = header.length
+          }
+          channel.metadata[AVStreamMetadataKey.LANGUAGE] = language.language
+        }
+      }
+      pes.payload = group.data
+      pes.pts = group.pts
+      pes.dts = group.dts
+      pes.pos = group.pos
+      for (const [tag, channel] of channels) {
+        if (group.tag >= 0 && group.tag !== tag) continue
+        const packet = emitted ? createAVPacket() : avpacket
+        this.handlePES(formatContext, packet, pes, channel)
+        if (emitted) formatContext.interval.packetBuffer.push(packet)
+        emitted = true
+      }
+    }
+    return emitted ? 0 : IOError.AGAIN
+  }
+
   private parsePESSlice(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>, queue: TSSliceQueue, stream: AVStream) {
 
     const streamContext = stream.privData as MpegtsStreamContext
@@ -408,6 +458,10 @@ export default class IMpegtsFormat extends IFormat {
 
     if (ret || !pes.payload) {
       return IOError.AGAIN
+    }
+
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION) {
+      return this.handleCaptions(formatContext, avpacket, pes, stream)
     }
 
     if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_H264
@@ -780,6 +834,7 @@ export default class IMpegtsFormat extends IFormat {
     })
 
     const end = () => {
+      this.captions.forEach(caption => caption.assembler.clear())
       this.context.tsSliceQueueMap.forEach((queue) => {
         clearTSSliceQueue(queue)
       })

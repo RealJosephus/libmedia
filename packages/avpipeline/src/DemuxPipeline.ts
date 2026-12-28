@@ -803,7 +803,8 @@ export default class DemuxPipeline extends Pipeline {
     const codec = stream.codecpar.codecId
     const format = codec === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE ? 'pgs'
       : codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE ? 'dvb'
-        : codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE ? 'vobsub' : 'text'
+        : codec === AVCodecID.AV_CODEC_ID_ARIB_CAPTION ? 'arib'
+          : codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE ? 'vobsub' : 'text'
     const avi = task.realFormat === AVFormat.AVI && codec === AVCodecID.AV_CODEC_ID_XSUB
     const restore = task.lastSubtitleSeek > 0n && (avi || task.realFormat === AVFormat.MATROSKA
       && (position < task.lastSubtitleSeek || format === 'pgs' || format === 'dvb'))
