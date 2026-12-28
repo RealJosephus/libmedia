@@ -1003,6 +1003,10 @@ export const enum AVPacketSideDataType {
    */
   AV_PKT_DATA_EXIF,
 
+  /** Signed big-endian milliseconds mapping an XML document's internal
+   * media clock to the presentation timeline. Independent of sample PTS. */
+  AV_PKT_DATA_SUBTITLE_TIMELINE,
+
   /**
    * The number of side data types.
    * This is not part of the public API/ABI in the sense that it may

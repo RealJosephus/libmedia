@@ -316,6 +316,7 @@ export default class DemuxPipeline extends Pipeline {
 
     const formatContext = createAVIFormatContext()
     formatContext.ioReader = ioReader
+    formatContext.preserveSubtitleDocuments = !!options.formatOptions?.preserveSubtitleDocuments
     if (segments) formatContext.subtitleSegmentAt = pos => segments.at(pos)
     formatContext.ioWriter = ioWriter
 

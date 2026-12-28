@@ -38,6 +38,7 @@ import digital2Tag from '../function/digital2Tag'
 import { memcpyFromUint8Array, mapSafeUint8Array } from '@libmedia/cheap'
 import { mapInlineTimes, mp4Cues } from './webvtt/cues'
 import writePayload from './webvtt/writePayload'
+import { mapDocumentTime } from './subtitleDocument'
 
 import {
   AVDiscard,
@@ -462,6 +463,9 @@ export default class IIsobmffFormat extends IFormat {
         }
         // vtte is an empty sample at the end of a cue.
         writePayload(avpacket, cues[0] || { text: Uint8Array.of(0) })
+      }
+      else if (!encryption && offset && formatContext.preserveSubtitleDocuments && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TTML) {
+        mapDocumentTime(avpacket, Number(offset))
       }
       else if (!encryption && offset && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TTML) {
         // stpp embeds its own media times inside the sample. Apply the same

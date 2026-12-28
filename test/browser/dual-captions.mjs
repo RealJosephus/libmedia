@@ -54,6 +54,8 @@ async function prepare() {
     '-c:s', 'copy', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra',
     '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-muxdelay', '0', '-f', 'mpegts', 'video.ts'])
+  ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-map', '0:s:0', '-map', '0:s:1', '-c:v', 'copy',
+    '-c:s', 'mov_text', '-movflags', 'faststart', 'timed.mp4'])
   await write('captions.h264', programme())
   const cc = ['-r', '12', '-f', 'h264', '-i', 'captions.h264', '-c:v', 'copy']
   ffmpeg([...cc, '-muxdelay', '0', '-f', 'mpegts', 'captions.ts'])
@@ -571,6 +573,86 @@ test('AVI DXSB and DXSA use packet clocks through independent seeks and reopenin
     await expectFrame(1, 'DXSB', 250, 8550)
     await page.evaluate(() => player.destroy())
   })
+
+for (const file of ['timed.mp4', 'periods.mpd']) {
+  test(file + ' preserves document bytes and track clocks for paired host renderers', { timeout: 60000 }, async t => {
+    const page = await browser.newPage()
+    t.after(() => page.close())
+    page.on('pageerror', error => t.diagnostic(error.message))
+    await page.goto(origin)
+    const formats = await page.evaluate(async file => {
+      const player = window.player = new AVPlayer({
+        container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+        checkUseMSE: () => true, enableHardware: false, enableWebCodecs: false, enableWebGPU: false,
+        delegateDocumentSubtitles: true
+      })
+      await player.load(location.origin + '/' + file, { isLive: false })
+      const [a, b] = player.getSubtitleStreams()
+      await player.play({ video: true, audio: false, subtitle: true, preferMSE: true,
+        subtitleStreamId: a.id, secondarySubtitleStreamId: b.id })
+      window.documents = {}
+      window.readSlot = (slot, target) => {
+        let s = window.documents[slot]
+        const update = player.readDocumentSubtitles(s?.generation ?? -1, slot)
+        if (update) {
+          if (update.invalid) throw Error('Invalid document update')
+          if (!s || update.generation !== s.generation) s = window.documents[slot] = {
+            generation: update.generation, packets: [], header: update.header?.length, timescale: update.layout?.timescale
+          }
+          for (const packet of update.packets) {
+            const data = packet.data
+            const text = update.format === 'ttml' ? new TextDecoder().decode(data)
+              : new TextDecoder().decode(data.slice(2, 2 + new DataView(data.buffer).getUint16(0)))
+            s.packets.push({ time: packet.time, duration: packet.duration, text, offset: packet.offset ?? 0 })
+          }
+        }
+        return s?.packets.find(p => p.time <= target && p.time + p.duration > target)
+      }
+      return [0, 1].map(slot => player.getDocumentSubtitleFormat(slot) ?? null)
+    }, file)
+    const dash = file.endsWith('.mpd')
+    assert.deepEqual(formats, dash ? [null, 'ttml'] : ['tx3g', 'tx3g'])
+    await page.waitForFunction(() => Number(player.currentTime) > 100)
+    await page.evaluate(() => player.pause())
+    if (dash) await page.evaluate(() => player.delegateText(true))
+    for (const position of [1200, 10400, 3800]) {
+      await page.evaluate(async ms => {
+        if (await player.seek(BigInt(ms)) < 0n) throw Error('seek failed')
+      }, position)
+      const n = Math.floor(position / 3000)
+      try {
+        await page.waitForFunction(({ position, dash, n }) => {
+          const second = readSlot(1, position)
+          return second?.text.includes('fr ' + n) && (dash
+            ? player.readTextSubtitles(0, position).some(cue => cue.text.includes('en ' + n))
+            : readSlot(0, position)?.text.includes('en ' + n))
+        }, { position, dash, n }, { timeout: 6000 })
+      }
+      catch (error) {
+        t.diagnostic(JSON.stringify(await page.evaluate(() => window.documents)))
+        throw error
+      }
+      const result = await page.evaluate(position => ({
+        header: documents[1].header, timescale: documents[1].timescale, packet: readSlot(1, position),
+        bitmap: player.readBitmapSubtitles(-1, 1), cues: player.readTextSubtitles(1, position)
+      }), position)
+      assert.equal(result.packet.time, n * 3000)
+      assert.equal(result.packet.duration, 3000)
+      assert.equal(result.bitmap, null)
+      assert.deepEqual(result.cues, [])
+      if (dash) {
+        assert.equal(result.packet.offset, n >= 3 ? 7000 : 0)
+        assert.match(result.packet.text, /^<tt .*<\/tt>$/s)
+      }
+      else {
+        assert.ok(result.header >= 30 && result.timescale > 0)
+      }
+    }
+    await page.evaluate(() => player.swapSubtitles())
+    assert.equal(await page.evaluate(() => player.getDocumentSubtitleFormat()), dash ? 'ttml' : 'tx3g')
+    await page.evaluate(() => player.destroy())
+  })
+}
 
 test('a late audio stream does not stall the video and two subtitle clocks on repeated seeks', { timeout: 50000 }, async t => {
   const page = await browser.newPage()

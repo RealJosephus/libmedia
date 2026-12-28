@@ -1,19 +1,22 @@
 export type BitmapSubtitleType = 'pgs' | 'vobsub' | 'dvb' | 'xsub' | 'arib' | 'teletext'
 
+export type DocumentSubtitleType = 'ttml' | 'tx3g'
+
 export interface BitmapSubtitlePacket {
   time: number
   duration: number
   data: Uint8Array
+  offset?: number
 }
 
 /**
- * Single-consumer handoff for a host bitmap decoder. The demuxer recycles
+ * Single-consumer handoff for host bitmap and document decoders. The demuxer recycles
  * packet storage immediately, so none of its views may escape the callback.
  */
 let nextGeneration = 0
 
 export default class BitmapSubtitleBuffer {
-  private format: BitmapSubtitleType
+  private format: BitmapSubtitleType | DocumentSubtitleType
   private header = new Uint8Array(0)
   private generation = 0
   private packets: BitmapSubtitlePacket[] = []
@@ -25,7 +28,7 @@ export default class BitmapSubtitleBuffer {
   private presented = false
   private preroll = false
 
-  open(format: BitmapSubtitleType, header?: Uint8Array) {
+  open(format: BitmapSubtitleType | DocumentSubtitleType, header?: Uint8Array) {
     this.format = format
     this.header = new Uint8Array(0)
     if (header && header.length <= 1024 * 1024) this.header = new Uint8Array(header)
@@ -51,16 +54,17 @@ export default class BitmapSubtitleBuffer {
     return this.preroll && this.canPull()
   }
 
-  append(pts: bigint, duration: bigint, data: Uint8Array, buffered = false) {
+  append(pts: bigint, duration: bigint, data: Uint8Array, buffered = false, offset = 0) {
     const time = Number(pts)
-    if (!data.length || data.length > 4 * 1024 * 1024 || !Number.isSafeInteger(time)
+    const limit = this.format === 'ttml' ? 16 * 1024 * 1024 : 4 * 1024 * 1024
+    if (!data.length || data.length > limit || !Number.isSafeInteger(time) || !Number.isSafeInteger(offset)
       || (duration > 0n && !Number.isSafeInteger(Number(duration)))) {
       this.invalid = true
       return
     }
     this.bytes += data.length
     this.preroll = !this.presented && buffered
-    this.packets.push({ time, duration: duration > 0n ? Number(duration) : 0, data: new Uint8Array(data) })
+    this.packets.push({ time, duration: duration > 0n ? Number(duration) : 0, data: new Uint8Array(data), ...offset ? { offset } : {} })
   }
 
   finish(failed = false) {

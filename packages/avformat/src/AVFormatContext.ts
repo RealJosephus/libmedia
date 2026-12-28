@@ -107,6 +107,8 @@ class AVFormatContextInterval {
 
 export interface AVIFormatContext {
   /** Optional per-resource clock, present only on independent subtitle channels. */
+  /** Preserve whole timed-text documents when the caller provides an IMSC renderer. */
+  preserveSubtitleDocuments?: boolean
   subtitleSegmentAt?: (position: bigint) => {
     id: string
     startMs: number

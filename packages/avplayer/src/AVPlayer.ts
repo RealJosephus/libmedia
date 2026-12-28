@@ -283,6 +283,9 @@ export interface AVPlayerOptions {
   /** True hands PGS and VobSub to the host via readBitmapSubtitles. False
    * excludes both. With no override PGS uses the built-in decoder. */
   delegateBitmapSubtitles?: boolean
+  /** Pass complete TTML documents and tx3g samples to a renderer that
+   * understands authored regions, style runs, fonts and timed effects. */
+  delegateDocumentSubtitles?: boolean
   /** The host accepts DVB subtitle PES payloads or raw DVB segments. */
   delegateDvbSubtitles?: boolean
   /** Receives B24 data groups, with a language tag and profile prepended to the initial management header. */
@@ -1586,6 +1589,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         taskId, mainTaskId: this.taskId, flags: this.subtitleFlags,
         format: Ext2Format[this.ext], stats: addressof(this.GlobalData.stats), isLive: this.isLive_,
         ioloaderOptions: { mediaType: AVMediaType.AVMEDIA_TYPE_SUBTITLE, subtitleChannel: taskId },
+        formatOptions: { preserveSubtitleDocuments: this.options.delegateDocumentSubtitles },
         avpacketList: addressof(this.GlobalData.avpacketList),
         avpacketListMutex: addressof(this.GlobalData.avpacketListMutex)
       })
@@ -1681,6 +1685,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       if (signal.aborted) throw signal.reason
       render = new (await import('./subtitle/SubtitleRender')).default({
         delegateBitmapSubtitles: this.options.delegateBitmapSubtitles,
+        documentFormat: this.documentFormat(stream),
         dom: this.canvas || this.video || this.options.container as HTMLDivElement,
         getCurrentTime: () => this.currentTime,
         avpacketList: addressof(this.GlobalData.avpacketList),
@@ -1843,6 +1848,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         taskId: taskId,
         leftPort: ioloader2DemuxerChannel.port2,
         format: Ext2Format[ext],
+        formatOptions: { preserveSubtitleDocuments: this.options.delegateDocumentSubtitles },
         stats: nullptr,
         isLive: false,
         flags,
@@ -2111,6 +2117,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
     const formatOptions: Data = object.extend({}, options.formatOptions || {})
     if (this.closedCaptions) formatOptions.collectClosedCaptions = true
+    if (this.options.delegateDocumentSubtitles) formatOptions.preserveSubtitleDocuments = true
 
     if (defined(ENABLE_PROTOCOL_DASH) && this.isDash()
       || defined(ENABLE_PROTOCOL_HLS) && this.isHls()
@@ -3554,6 +3561,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         hearingImpaired: !!caption || !!(stream?.disposition & AVDisposition.HEARING_IMPAIRED),
         styledSubtitle: codec === AVCodecID.AV_CODEC_ID_ASS || codec === AVCodecID.AV_CODEC_ID_SSA,
         bitmapSubtitle: !!caption || this.isBitmapSubtitle(codec),
+        documentSubtitle: this.documentFormat(stream),
         subtitleSupported: !stream || this.isCodecIdSupported(codec, AVMediaType.AVMEDIA_TYPE_SUBTITLE)
       }
     })
@@ -3562,6 +3570,29 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   /** Read new packets for the selected ASS/SSA track. A new generation includes its script header. */
   public readAssDialogues(generation: number, count: number, slot: SubtitleSlot = 0) {
     return this.subtitleSlots[slot].render?.readAssDialogues(generation, count) ?? null
+  }
+
+  private documentFormat(stream?: AVStreamInterface): 'ttml' | 'tx3g' | undefined {
+    if (!stream || !this.options.delegateDocumentSubtitles) return
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TTML) return 'ttml'
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MOV_TEXT && stream.metadata.tx3g) return 'tx3g'
+  }
+
+  /** Manifest tracks can resolve to XML or MP4 only after selection. */
+  public getDocumentSubtitleFormat(slot: SubtitleSlot = 0) {
+    return this.documentFormat(this.subtitleSlots[slot].source?.stream)
+  }
+
+  public readDocumentSubtitles(generation: number, slot: SubtitleSlot = 0) {
+    const state = this.subtitleSlots[slot]
+    const update = state.render?.readDocumentSubtitles(generation)
+    if (!update || update.format !== 'ttml' && update.format !== 'tx3g') return null
+    const stream = state.source.stream
+    return {
+      ...update, format: update.format,
+      layout: update.format === 'tx3g'
+        ? { ...stream.metadata.tx3g, timescale: stream.timeBase.den / stream.timeBase.num } : undefined
+    }
   }
 
   /** Drain transferable bitmap packets. A seek or track change starts a new generation. */

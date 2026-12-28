@@ -26,6 +26,7 @@
 import type { AVIFormatContext } from '../AVFormatContext'
 import IFormat from './IFormat'
 import firstUnexpiredCue from './subtitleSeek'
+import { mapDocumentTime, readSubtitleDocument } from './subtitleDocument'
 import { subtitleLine, SubtitleOverlap } from './subtitleSegment'
 
 import { memcpyFromUint8Array } from '@libmedia/cheap'
@@ -62,6 +63,8 @@ export default class ITtmlFormat extends IFormat {
     duration: int64
     context: string
     region: string
+    raw?: Uint8Array
+    offset?: number
   }[]
   private index: int32
   private overlap = new SubtitleOverlap()
@@ -78,6 +81,14 @@ export default class ITtmlFormat extends IFormat {
     const reader = formatContext.ioReader
     if (!reader.remainingLength()) await reader.flush(1)
     const segment = formatContext.subtitleSegmentAt?.(reader.getPos())
+    if (formatContext.preserveSubtitleDocuments) {
+      const raw = await readSubtitleDocument(formatContext, segment)
+      const start = BigInt(segment?.startMs ?? 0)
+      const duration = segment ? BigInt(segment.endMs) - start : 0n
+      this.queue = [{ pts: start, duration, context: '', region: '', raw, offset: segment?.offsetMs ?? 0 }]
+      this.index = 0
+      return
+    }
     const lines: string[] = []
     let size = 0
     while (true) {
@@ -111,10 +122,17 @@ export default class ITtmlFormat extends IFormat {
     }
     else {
       const fileSize = await formatContext.ioReader.fileSize()
-      const xml = await formatContext.ioReader.readString(static_cast<int32>(fileSize))
-      const result = ttml.parse(xml)
-      this.queue = result.queue
-      head = result.head
+      if (fileSize <= 0n || fileSize > 16n * 1024n * 1024n) return errorType.DATA_INVALID
+      if (formatContext.preserveSubtitleDocuments) {
+        const raw = await formatContext.ioReader.readBuffer(static_cast<int32>(fileSize))
+        this.queue = [{ pts: 0n, duration: 0n, context: '', region: '', raw }]
+      }
+      else {
+        const xml = await formatContext.ioReader.readString(static_cast<int32>(fileSize))
+        const result = ttml.parse(xml)
+        this.queue = result.queue
+        head = result.head
+      }
     }
     if (head) {
       const data = text.encode(JSON.stringify(head))
@@ -151,7 +169,8 @@ export default class ITtmlFormat extends IFormat {
     avpacket.dts = avpacket.pts = cue.pts
     avpacket.duration = cue.duration
 
-    const buffer = text.encode(cue.context)
+    if (cue.offset) mapDocumentTime(avpacket, cue.offset)
+    const buffer = cue.raw || text.encode(cue.context)
     const data: pointer<uint8> = avMalloc(buffer.length)
     memcpyFromUint8Array(data, buffer.length, buffer)
     addAVPacketData(avpacket, data, buffer.length)
@@ -170,7 +189,8 @@ export default class ITtmlFormat extends IFormat {
       this.overlap = new SubtitleOverlap()
       return 0n
     }
-    this.index = firstUnexpiredCue(this.queue, timestamp, cue => cue.pts + cue.duration)
+    this.index = formatContext.preserveSubtitleDocuments ? 0
+      : firstUnexpiredCue(this.queue, timestamp, cue => cue.pts + cue.duration)
     return 0n
   }
 

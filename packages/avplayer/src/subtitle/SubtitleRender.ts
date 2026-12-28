@@ -49,6 +49,8 @@ import {
   AVPacketPoolImpl,
   avRescaleQ2,
   destroyAVPacket,
+  AVPacketSideDataType,
+  getAVPacketSideData,
   unserializeAVPacket
 } from '@libmedia/avutil'
 
@@ -84,6 +86,7 @@ import {
 
 export interface SubtitleRenderOptions {
   delegateBitmapSubtitles?: boolean
+  documentFormat?: 'ttml' | 'tx3g'
   delay?: int64
   getCurrentTime: () => int64
   avpacketList?: pointer<List<pointer<AVPacketRef>>>
@@ -350,7 +353,7 @@ export default class SubtitleRender {
     const teletext = codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_TELETEXT
     const arib = codecpar.codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION
     const xsub = codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB
-    this.bitmap = (pgs && !!this.options.delegateBitmapSubtitles) || dvb || arib || teletext || xsub || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+    this.bitmap = !!this.options.documentFormat || (pgs && !!this.options.delegateBitmapSubtitles) || dvb || arib || teletext || xsub || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
     this.textTrack = !pgs && !this.bitmap && codecpar.codecId !== AVCodecID.AV_CODEC_ID_ASS && codecpar.codecId !== AVCodecID.AV_CODEC_ID_SSA
     if (xsub) {
       // The AVI bitmap format carries the original projection surface and
@@ -364,7 +367,8 @@ export default class SubtitleRender {
       return
     }
     if (this.bitmap) {
-      this.bitmaps.open(pgs ? 'pgs' : dvb ? 'dvb' : arib ? 'arib' : teletext ? 'teletext' : 'vobsub',
+      this.bitmaps.open(this.options.documentFormat
+        || (pgs ? 'pgs' : dvb ? 'dvb' : arib ? 'arib' : teletext ? 'teletext' : 'vobsub'),
         codecpar.extradataSize ? mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize)) : undefined)
       return
     }
@@ -496,8 +500,13 @@ export default class SubtitleRender {
       let ret = 0
       if (this.bitmap) {
         if (avpacket.data && avpacket.size > 0) {
+          let offset = 0
+          if (this.options.documentFormat === 'ttml') {
+            const field = getAVPacketSideData(avpacket, AVPacketSideDataType.AV_PKT_DATA_SUBTITLE_TIMELINE)
+            if (field && field.size === 8) offset = Number(new DataView(mapUint8Array(field.data, field.size).slice().buffer).getBigInt64(0))
+          }
           this.bitmaps.append(avpacket.pts, avpacket.duration, mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)),
-            buffered && avpacket.pts <= this.options.getCurrentTime() - this.delay)
+            buffered && avpacket.pts <= this.options.getCurrentTime() - this.delay, offset)
         }
       }
       else {
@@ -593,6 +602,16 @@ export default class SubtitleRender {
   }
 
   public readBitmapSubtitles(generation: number) {
+    if (this.options.documentFormat) return null
+    return this.readDelegatedSubtitles(generation)
+  }
+
+  public readDocumentSubtitles(generation: number) {
+    if (!this.options.documentFormat) return null
+    return this.readDelegatedSubtitles(generation)
+  }
+
+  private readDelegatedSubtitles(generation: number) {
     if (!this.bitmap || !this.loop) return null
     // Pausing stops the drawing loop, but a newly selected or sought cue
     // still has to reach the host even when the picture is stationary.

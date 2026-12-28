@@ -32,7 +32,8 @@ import { IsomVideoTags, IsomAudioTags, IsomSubtitleTags } from '../../isom/tags'
 
 import { logger } from '@libmedia/common'
 import { type IOReader } from '@libmedia/common/io'
-import { AVMediaType, AVCodecID, type AVStream, AVStreamMetadataKey } from '@libmedia/avutil'
+import { AVMediaType, AVCodecID, type AVStream, AVStreamMetadataKey, avFree, avMalloc } from '@libmedia/avutil'
+import { mapSafeUint8Array } from '@libmedia/cheap'
 
 import avcc from './avcc'
 import hvcc from './hvcc'
@@ -452,6 +453,20 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
       }
       else if (type === mktag(BoxType.TX3G) || type === mktag(BoxType.TEXT)) {
         stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_MOV_TEXT
+        if (type === mktag(BoxType.TX3G)) {
+          const length = Number(endPos - ioReader.getPos())
+          if (length < 30 || length > 1024 * 1024 || endPos > now + BigInt(atom.size)) throw Error('Invalid tx3g sample description')
+          if (stream.codecpar.extradata) avFree(stream.codecpar.extradata)
+          stream.codecpar.extradata = avMalloc(length)
+          stream.codecpar.extradataSize = length
+          await ioReader.readBuffer(length, mapSafeUint8Array(stream.codecpar.extradata, length))
+          // The layout box uses the text track's own coordinate system,
+          // including the translation from the track header matrix.
+          stream.metadata.tx3g = {
+            width: streamContext.width, height: streamContext.height,
+            left: (streamContext.matrix?.[6] || 0) / 65536, top: (streamContext.matrix?.[7] || 0) / 65536
+          }
+        }
       }
       else if (type === mktag(BoxType.C608) || type === mktag(BoxType.C708)) {
         stream.metadata.captionSample = type === mktag(BoxType.C708) ? 'c708' : 'c608'
