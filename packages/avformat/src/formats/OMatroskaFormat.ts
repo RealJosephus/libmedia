@@ -310,7 +310,9 @@ export default class OMatroskaFormat extends OFormat {
         track.number = stream.index + 1
         if (stream.codecpar.extradata) {
           let data: Uint8Array = mapUint8Array(stream.codecpar.extradata, reinterpret_cast<size>(stream.codecpar.extradataSize)).slice()
-          if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) data = alacMagicCookie(data)
+          if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) {
+            data = alacMagicCookie(data)
+          }
           track.codecPrivate = {
             data,
             pos: -1n,
@@ -611,7 +613,9 @@ export default class OMatroskaFormat extends OFormat {
       let element = getAVPacketSideData(avpacket, AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA)
       if (element) {
         let data: Uint8Array = mapUint8Array(element.data, element.size).slice()
-        if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) data = alacMagicCookie(data)
+        if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ALAC) {
+          data = alacMagicCookie(data)
+        }
         track.codecPrivate = {
           data,
           pos: -1n,

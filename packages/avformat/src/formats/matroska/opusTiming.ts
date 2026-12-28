@@ -12,7 +12,9 @@ export function opusBlockStart(time: bigint, scale: bigint, delay: bigint, next?
     // Muxers round timestamps independently. Follow the packet TOCs within
     // one tick, without closing real gaps or bridging discontinuities.
     const delta = next > start ? next - start : start - next
-    if (delta <= opusSamples(scale) && delta <= 48n) return next
+    if (delta <= opusSamples(scale) && delta <= 48n) {
+      return next
+    }
   }
   return start
 }

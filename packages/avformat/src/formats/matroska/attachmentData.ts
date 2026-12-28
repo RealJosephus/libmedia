@@ -40,12 +40,16 @@ export async function restoreNonFontAttachments(reader: Reader, attachments: Att
   try {
     for (const attachment of attachments) {
       const bytes = attachment.data
-      if (!bytes || bytes.data || bytes.size >= eagerLimit || isFontAttachment(attachment)) continue
+      if (!bytes || bytes.data || bytes.size >= eagerLimit || isFontAttachment(attachment)) {
+        continue
+      }
       await reader.seek(bytes.pos)
       bytes.data = await reader.readBuffer(Number(bytes.size))
     }
   }
   finally {
-    if (reader.getPos() !== resume) await reader.seek(resume)
+    if (reader.getPos() !== resume) {
+      await reader.seek(resume)
+    }
   }
 }

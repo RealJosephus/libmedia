@@ -73,7 +73,9 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
       || IsomAudioTags[tag]
       || IsomSubtitleTags[tag]
       || AVCodecID.AV_CODEC_ID_NONE
-    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_HEVC) stream.codecpar.codecTag = type
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_HEVC) {
+      stream.codecpar.codecTag = type
+    }
 
     streamContext.format = type
 
@@ -455,8 +457,12 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
         stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_MOV_TEXT
         if (type === mktag(BoxType.TX3G)) {
           const length = Number(endPos - ioReader.getPos())
-          if (length < 30 || length > 1024 * 1024 || endPos > now + BigInt(atom.size)) throw Error('Invalid tx3g sample description')
-          if (stream.codecpar.extradata) avFree(stream.codecpar.extradata)
+          if (length < 30 || length > 1024 * 1024 || endPos > now + BigInt(atom.size)) {
+            throw Error('Invalid tx3g sample description')
+          }
+          if (stream.codecpar.extradata) {
+            avFree(stream.codecpar.extradata)
+          }
           stream.codecpar.extradata = avMalloc(length)
           stream.codecpar.extradataSize = length
           await ioReader.readBuffer(length, mapSafeUint8Array(stream.codecpar.extradata, length))

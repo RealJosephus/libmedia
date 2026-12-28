@@ -162,47 +162,63 @@ export default class PGSDisplaySets {
     }
     let at = 0
     while (at < packet.length) {
-      if (!this.length) this.time = timing
+      if (!this.length) {
+        this.time = timing
+      }
       if (this.length < 3) {
         const take = Math.min(3 - this.length, packet.length - at)
         this.segment.set(packet.subarray(at, at + take), this.length)
         this.length += take
         at += take
-        if (this.length < 3) break
+        if (this.length < 3) {
+          break
+        }
       }
       const total = 3 + u16(this.segment, 1)
       const take = Math.min(total - this.length, packet.length - at)
       this.segment.set(packet.subarray(at, at + take), this.length)
       this.length += take
       at += take
-      if (this.length !== total) break
+      if (this.length !== total) {
+        break
+      }
       this.length = 0
       const type = this.segment[0]
       const bytes = this.segment.subarray(3, total)
       if (type === PGSSegmentType.PRESENTATION_COMPOSITION) {
         // A complete composition in a container without explicit END can
         // still be committed at the next PCS or at end of stream.
-        if (this.pending && !this.pending.fragments.size) this.finish(emit)
+        if (this.pending && !this.pending.fragments.size) {
+          this.finish(emit)
+        }
         this.begin(bytes, this.time)
         continue
       }
       const set = this.pending
-      if (!set) continue
+      if (!set) {
+        continue
+      }
       set.bytes += total
       if (set.bytes > MAX_BYTES || ++set.count > 8192) {
         this.pending = undefined
         continue
       }
       if (type === PGSSegmentType.END) {
-        if (!bytes.length && !set.fragments.size) this.finish(emit)
+        if (!bytes.length && !set.fragments.size) {
+          this.finish(emit)
+        }
         this.pending = undefined
       }
-      else if (!this.apply(type, bytes)) this.pending = undefined
+      else if (!this.apply(type, bytes)) {
+        this.pending = undefined
+      }
     }
   }
 
   flush(emit: Emit) {
-    if (!this.length && this.pending && !this.pending.fragments.size) this.finish(emit)
+    if (!this.length && this.pending && !this.pending.fragments.size) {
+      this.finish(emit)
+    }
     this.pending = undefined
     this.length = 0
   }
@@ -213,21 +229,31 @@ export default class PGSDisplaySets {
   readDisplay(data: Uint8Array, emit: Emit) {
     this.length = 0
     this.pending = undefined
-    if (data.length < 17 || data.length > 16 * 1024 * 1024 || data[0] !== PGSSegmentType.PRESENTATION_COMPOSITION) return
+    if (data.length < 17 || data.length > 16 * 1024 * 1024 || data[0] !== PGSSegmentType.PRESENTATION_COMPOSITION) {
+      return
+    }
     let pos = 3 + u16(data, 1)
-    if (pos + 3 > data.length) return
+    if (pos + 3 > data.length) {
+      return
+    }
     const set = this.begin(data.subarray(3, pos), { pts: 0n, duration: 0n, timeBase: { num: 1, den: 1000 } })
-    if (!set) return
+    if (!set) {
+      return
+    }
     try {
       while (pos + 3 <= data.length && ++set.count <= 8192) {
         const type = data[pos]
         const length = u16(data, pos + 1)
         pos += 3
         if (type === PGSSegmentType.END) {
-          if (!length && pos === data.length && !set.fragments.size) this.finish(emit)
+          if (!length && pos === data.length && !set.fragments.size) {
+            this.finish(emit)
+          }
           return
         }
-        if (pos + length > data.length || !this.apply(type, data.subarray(pos, pos + length))) return
+        if (pos + length > data.length || !this.apply(type, data.subarray(pos, pos + length))) {
+          return
+        }
         pos += length
       }
     }
@@ -238,9 +264,13 @@ export default class PGSDisplaySets {
 
   private begin(bytes: Uint8Array, timing: PGSTiming) {
     this.pending = undefined
-    if (bytes.length < 11) return
+    if (bytes.length < 11) {
+      return
+    }
     const width = u16(bytes, 0), height = u16(bytes, 2)
-    if (!validSize(width, height) || bytes[10] > 64) return
+    if (!validSize(width, height) || bytes[10] > 64) {
+      return
+    }
     if ((bytes[7] & 0xc0) !== PGSCompositionState.NORMAL) {
       this.objects.clear()
       this.palettes.clear()
@@ -250,7 +280,9 @@ export default class PGSDisplaySets {
     const refs: CompositionObject[] = []
     let pos = 11
     for (let i = 0; i < bytes[10]; i++) {
-      if (pos + 8 > bytes.length) return
+      if (pos + 8 > bytes.length) {
+        return
+      }
       const flags = bytes[pos + 3]
       const ref: CompositionObject = {
         id: u16(bytes, pos), window: bytes[pos + 2], forced: !!(flags & 0x40),
@@ -258,13 +290,17 @@ export default class PGSDisplaySets {
       }
       pos += 8
       if (flags & 0x80) {
-        if (pos + 8 > bytes.length) return
+        if (pos + 8 > bytes.length) {
+          return
+        }
         ref.crop = region(bytes, pos)
         pos += 8
       }
       refs.push(ref)
     }
-    if (pos !== bytes.length) return
+    if (pos !== bytes.length) {
+      return
+    }
     this.pending = {
       timing, width, height, palette: bytes[9],
       refs: !refs.length && (bytes[8] & 0x80) ? this.active : refs,
@@ -277,31 +313,47 @@ export default class PGSDisplaySets {
   private apply(type: number, bytes: Uint8Array) {
     const set = this.pending!
     if (type === PGSSegmentType.WINDOW_DEFINITION) {
-      if (1 + bytes[0] * 9 !== bytes.length) return false
-      for (let pos = 1; pos < bytes.length; pos += 9) set.windows.set(bytes[pos], region(bytes, pos + 1))
+      if (1 + bytes[0] * 9 !== bytes.length) {
+        return false
+      }
+      for (let pos = 1; pos < bytes.length; pos += 9) {
+        set.windows.set(bytes[pos], region(bytes, pos + 1))
+      }
       return true
     }
     if (type === PGSSegmentType.PALETTE_DEFINITION) {
-      if (bytes.length < 2 || (bytes.length - 2) % 5) return false
+      if (bytes.length < 2 || (bytes.length - 2) % 5) {
+        return false
+      }
       const id = bytes[0]
       set.palettes.set(id, paletteEntries(bytes, set.palettes.get(id), set.height > 576))
       return true
     }
-    if (type !== PGSSegmentType.OBJECT_DEFINITION || bytes.length < 4) return false
+    if (type !== PGSSegmentType.OBJECT_DEFINITION || bytes.length < 4) {
+      return false
+    }
     const id = u16(bytes, 0), version = bytes[2], flags = bytes[3]
     let start = 4
     if (flags & 0x80) {
-      if (bytes.length < 11 || set.fragments.has(id)) return false
+      if (bytes.length < 11 || set.fragments.has(id)) {
+        return false
+      }
       const width = u16(bytes, 7), height = u16(bytes, 9)
       const remaining = bytes[4] * 65536 + u16(bytes, 5) - 4
-      if (!validSize(width, height) || remaining < 1 || remaining > MAX_BYTES) return false
+      if (!validSize(width, height) || remaining < 1 || remaining > MAX_BYTES) {
+        return false
+      }
       set.fragments.set(id, { width, height, version, remaining, chunks: [] })
       start = 11
     }
     const fragment = set.fragments.get(id)
-    if (!fragment || fragment.version !== version) return false
+    if (!fragment || fragment.version !== version) {
+      return false
+    }
     fragment.remaining -= bytes.length - start
-    if (fragment.remaining < 0 || !!(flags & 0x40) !== (fragment.remaining === 0)) return false
+    if (fragment.remaining < 0 || !!(flags & 0x40) !== (fragment.remaining === 0)) {
+      return false
+    }
     fragment.chunks.push(bytes.slice(start))
     if (flags & 0x40) {
       const { width, height, chunks } = fragment
@@ -316,7 +368,9 @@ export default class PGSDisplaySets {
       }
       set.objects.set(id, { width, height, data })
       set.fragments.delete(id)
-      if (set.objects.size > 256) return false
+      if (set.objects.size > 256) {
+        return false
+      }
     }
     return true
   }
@@ -324,26 +378,38 @@ export default class PGSDisplaySets {
   private finish(emit: Emit) {
     const set = this.pending!
     let bytes = 0
-    for (const object of set.objects.values()) bytes += object.data.length
-    if (bytes > 16 * 1024 * 1024) return
+    for (const object of set.objects.values()) {
+      bytes += object.data.length
+    }
+    if (bytes > 16 * 1024 * 1024) {
+      return
+    }
     const palette = set.palettes.get(set.palette)
     const rects: PGSRect[] = []
     let pixels = 0
     for (const ref of set.refs) {
       const bitmap = set.objects.get(ref.id)
-      if (!bitmap || !palette) return
+      if (!bitmap || !palette) {
+        return
+      }
       const window = set.windows.get(ref.window) ?? { x: 0, y: 0, width: set.width, height: set.height }
       const crop = ref.crop ?? { x: 0, y: 0, width: bitmap.width, height: bitmap.height }
       const x = Math.max(ref.x, window.x), y = Math.max(ref.y, window.y)
       const cropX = crop.x + x - ref.x, cropY = crop.y + y - ref.y
       const cropWidth = Math.min(bitmap.width - cropX, crop.x + crop.width - cropX, set.width - x, window.x + window.width - x)
       const cropHeight = Math.min(bitmap.height - cropY, crop.y + crop.height - cropY, set.height - y, window.y + window.height - y)
-      if (cropWidth <= 0 || cropHeight <= 0) continue
+      if (cropWidth <= 0 || cropHeight <= 0) {
+        continue
+      }
       pixels += bitmap.width * bitmap.height
-      if (pixels > MAX_PIXELS) return
+      if (pixels > MAX_PIXELS) {
+        return
+      }
       rects.push({ ...bitmap, palette, x, y, cropX, cropY, cropWidth, cropHeight, forced: ref.forced })
     }
-    if (emit({ ...set.timing, width: set.width, height: set.height, rects }) === false) return
+    if (emit({ ...set.timing, width: set.width, height: set.height, rects }) === false) {
+      return
+    }
     this.active = set.refs
     this.objects = set.objects
     this.palettes = set.palettes

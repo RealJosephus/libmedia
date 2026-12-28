@@ -460,19 +460,25 @@ export default class AllocatorJS64 implements Allocator {
   }
 
   public getUsedBytes(): number | undefined {
-    if (this.shared && tryLock(heapMutex)) return undefined
+    if (this.shared && tryLock(heapMutex)) {
+      return undefined
+    }
     try {
       let used = this.heapOffset + this.heapLength
       let block = this.blockArray.at(HEADER_OFFSET_IN_QUADS + NEXT_OFFSET_IN_QUADS)
       while (block !== HEADER_OFFSET_IN_QUADS) {
-        if (!(block >= FIRST_BLOCK_OFFSET_IN_QUADS && block < this.blockArray.length)) return undefined
+        if (!(block >= FIRST_BLOCK_OFFSET_IN_QUADS && block < this.blockArray.length)) {
+          return undefined
+        }
         used -= quadsToBytes(this.blockArray.at(block - 1n))
         block = this.blockArray.at(block + NEXT_OFFSET_IN_QUADS)
       }
       return Number(used)
     }
     finally {
-      if (this.shared) unlock(heapMutex)
+      if (this.shared) {
+        unlock(heapMutex)
+      }
     }
   }
 

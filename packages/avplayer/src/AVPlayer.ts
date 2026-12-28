@@ -851,11 +851,21 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private isCodecIdSupported(codecId: AVCodecID, codecType: AVMediaType, isMSE: boolean = false) {
-    if (codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE) return !!this.options.delegateDvbSubtitles
-    if (codecId === AVCodecID.AV_CODEC_ID_DVB_TELETEXT) return !!this.options.delegateTeletextSubtitles
-    if (codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION) return !!this.options.delegateAribSubtitles
-    if (codecId === AVCodecID.AV_CODEC_ID_XSUB) return !!this.options.delegateXsubSubtitles
-    if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE) return this.options.delegateBitmapSubtitles !== false
+    if (codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE) {
+      return !!this.options.delegateDvbSubtitles
+    }
+    if (codecId === AVCodecID.AV_CODEC_ID_DVB_TELETEXT) {
+      return !!this.options.delegateTeletextSubtitles
+    }
+    if (codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION) {
+      return !!this.options.delegateAribSubtitles
+    }
+    if (codecId === AVCodecID.AV_CODEC_ID_XSUB) {
+      return !!this.options.delegateXsubSubtitles
+    }
+    if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE) {
+      return this.options.delegateBitmapSubtitles !== false
+    }
     if (codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE) {
       return !!this.options.delegateBitmapSubtitles
     }
@@ -938,7 +948,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       }
 
       const videoStream = this.findBestStream(this.formatContext.streams, AVMediaType.AVMEDIA_TYPE_VIDEO, true)
-      if (options.video && videoStream && requiresWasmVideoDecoder(videoStream.codecpar)) return false
+      if (options.video && videoStream && requiresWasmVideoDecoder(videoStream.codecpar)) {
+        return false
+      }
 
       // 不支持 wasm
       if (!support.wasmPlayerSupported) {
@@ -974,7 +986,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       if (this.options.checkUseMSE) {
         return this.options.checkUseMSE(this.formatContext.streams)
       }
-      if (options.preferMSE) return true
+      if (options.preferMSE) {
+        return true
+      }
 
       if (videoStream && options.video) {
         // 在支持 Dolby Vision 的设备上强制使用 mse
@@ -1265,7 +1279,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private async replayMedia(timestamp: int64) {
-    if (defined(ENABLE_SUBTITLE_RENDER)) await this.prepareSubtitleSeek()
+    if (defined(ENABLE_SUBTITLE_RENDER)) {
+      await this.prepareSubtitleSeek()
+    }
 
     let seekedTimestamp = NOPTS_VALUE_BIGINT
 
@@ -1286,7 +1302,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       seekedTimestamp = await AVPlayer.DemuxerThread.seek(this.taskId, timestamp, AVSeekFlags.FRAME)
     }
 
-    if (defined(ENABLE_SUBTITLE_RENDER)) await this.seekIndependentSubtitles(timestamp)
+    if (defined(ENABLE_SUBTITLE_RENDER)) {
+      await this.seekIndependentSubtitles(timestamp)
+    }
 
     if (seekedTimestamp < 0n) {
       return seekedTimestamp
@@ -1299,8 +1317,10 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       await AVPlayer.MSEThread.restart(this.taskId, seekedTimestamp > timestamp ? seekedTimestamp : timestamp)
       const mediaSource = await AVPlayer.MSEThread.getMediaSource(this.taskId)
       if (mediaSource) {
-        this.detachMediaSource = attachMediaSource(this.video || this.audio, mediaSource,
-          await AVPlayer.MSEThread.isManagedMediaSource(this.taskId), this.nativeHlsUrl)
+        this.detachMediaSource = attachMediaSource(
+          this.video || this.audio, mediaSource,
+          await AVPlayer.MSEThread.isManagedMediaSource(this.taskId), this.nativeHlsUrl
+        )
         if (this.video) {
           this.video.currentTime = static_cast<double>(seekedTimestamp > timestamp ? seekedTimestamp : timestamp) / 1000
           this.video.playbackRate = this.playRate
@@ -1361,7 +1381,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       }
     }
 
-    if (defined(ENABLE_SUBTITLE_RENDER)) this.startSubtitles()
+    if (defined(ENABLE_SUBTITLE_RENDER)) {
+      this.startSubtitles()
+    }
 
     return seekedTimestamp > timestamp ? seekedTimestamp : timestamp
   }
@@ -1495,7 +1517,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         return WebVideoDecoder.isSupported(codecpar, false)
       },
       dumpUtils.dumpCodecName(codecpar.codecType, codecpar.codecId)
-    ).catch(error => {
+    ).catch((error) => {
       if (this.status === AVPlayerStatus.CHANGING) {
         this.status = this.lastStatus
       }
@@ -1506,7 +1528,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private updateSubtitles<T>(action: () => Promise<T>): Promise<T> {
     const generation = this.subtitleGeneration
     const next = this.subtitleUpdate.then(() => {
-      if (this.stopPending || this.subtitleGeneration !== generation) throw Error('Subtitle session ended')
+      if (this.stopPending || this.subtitleGeneration !== generation) {
+        throw Error('Subtitle session ended')
+      }
       return action()
     })
     this.subtitleUpdate = next.then(() => {}, () => {})
@@ -1514,7 +1538,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private openClosedCaptions() {
-    this.closedCaptions = this.options.delegateClosedCaptions ? new ClosedCaptionStore(track => {
+    this.closedCaptions = this.options.delegateClosedCaptions ? new ClosedCaptionStore((track) => {
       const current = track.service
       const ordinal = this.subtitleSources.length
       this.subtitleSources.push({
@@ -1526,27 +1550,41 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private discoverClosedCaptions(streams: AVStreamInterface[]) {
-    if (!this.closedCaptions) return
-    const probe = new ClosedCaptionStore(track => this.closedCaptions.declare(track.service))
+    if (!this.closedCaptions) {
+      return
+    }
+    const probe = new ClosedCaptionStore((track) => this.closedCaptions.declare(track.service))
     for (const stream of streams) {
       for (const service of stream.metadata.captionServices || []) {
         this.closedCaptions.declare({ ...service, source: stream.id, format: 'cea708' })
       }
-      for (const sample of stream.metadata.captionProbe || []) probe.push(sample)
+      for (const sample of stream.metadata.captionProbe || []) {
+        probe.push(sample)
+      }
       delete stream.metadata.captionProbe
     }
   }
 
   public onClosedCaptions(taskId: string, frames: CaptionFrame[], reset: boolean) {
-    if (!this.closedCaptions || this.stopPending || (taskId !== this.taskId && taskId !== this.subTaskId)) return
-    if (reset) this.closedCaptions.reset()
-    for (const frame of frames) this.closedCaptions.push(frame)
+    if (!this.closedCaptions || this.stopPending || (taskId !== this.taskId && taskId !== this.subTaskId)) {
+      return
+    }
+    if (reset) {
+      this.closedCaptions.reset()
+    }
+    for (const frame of frames) {
+      this.closedCaptions.push(frame)
+    }
   }
 
   private addSubtitleStreams(streams: AVStreamInterface[], taskId: string, external = false) {
     for (const stream of streams) {
-      if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) continue
-      if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_EIA_608) continue
+      if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+        continue
+      }
+      if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_EIA_608) {
+        continue
+      }
       this.subtitleSources.push({
         id: stream.id, index: stream.index, taskId, stream, kind: external ? 'external' : 'embedded',
         language: stream.metadata[AVStreamMetadataKey.LANGUAGE] as string,
@@ -1556,7 +1594,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private async requestSubtitle(index: SubtitleSlot, start: (signal: AbortSignal) => Promise<void>, signal?: AbortSignal) {
-    if (signal?.aborted) throw signal.reason
+    if (signal?.aborted) {
+      throw signal.reason
+    }
     const requests = this.subtitleRequests[index]
     const controller = new AbortController()
     const cancel = () => controller.abort(signal.reason)
@@ -1564,7 +1604,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     requests.add(controller)
     try {
       await this.updateSubtitles(async () => {
-        if (controller.signal.aborted) throw controller.signal.reason
+        if (controller.signal.aborted) {
+          throw controller.signal.reason
+        }
         await start(controller.signal)
       })
     }
@@ -1577,14 +1619,18 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private async openSubtitleRendition(source: SubtitleSource, signal?: AbortSignal) {
     const taskId = generateUUID()
     const parent = this.taskId
-    const cancel = () => { AVPlayer.IOThread.closeSubtitleChannel(parent, taskId).catch(() => {}) }
+    const cancel = () => {
+      AVPlayer.IOThread.closeSubtitleChannel(parent, taskId).catch(() => {})
+    }
     signal?.addEventListener('abort', cancel, { once: true })
     try {
       if (!await AVPlayer.IOThread.openSubtitleChannel(parent, taskId, source.index, source.language, source.title)) {
         throw Error('Subtitle rendition unavailable')
       }
       source.taskId = taskId
-      if (signal?.aborted) throw signal.reason
+      if (signal?.aborted) {
+        throw signal.reason
+      }
       const ret = await AVPlayer.DemuxerThread.registerTask({
         taskId, mainTaskId: this.taskId, flags: this.subtitleFlags,
         format: Ext2Format[this.ext], stats: addressof(this.GlobalData.stats), isLive: this.isLive_,
@@ -1593,23 +1639,37 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         avpacketList: addressof(this.GlobalData.avpacketList),
         avpacketListMutex: addressof(this.GlobalData.avpacketListMutex)
       })
-      if (ret < 0 || await AVPlayer.DemuxerThread.openStream(taskId) < 0) throw Error('Cannot open subtitle rendition')
+      if (ret < 0 || await AVPlayer.DemuxerThread.openStream(taskId) < 0) {
+        throw Error('Cannot open subtitle rendition')
+      }
       const context = await AVPlayer.DemuxerThread.analyzeStreams(taskId)
-      if (is.number(context)) throw Error('Cannot analyze subtitle rendition')
-      const stream = context.streams.find(item => item.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+      if (is.number(context)) {
+        throw Error('Cannot analyze subtitle rendition')
+      }
+      const stream = context.streams.find((item) => item.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)
       if (!stream || !this.isCodecIdSupported(stream.codecpar.codecId, AVMediaType.AVMEDIA_TYPE_SUBTITLE)) {
         throw Error('Unsupported subtitle rendition')
       }
-      if (signal?.aborted) throw signal.reason
+      if (signal?.aborted) {
+        throw signal.reason
+      }
       stream.id = source.id
-      if (source.language) stream.metadata[AVStreamMetadataKey.LANGUAGE] = source.language
-      if (source.title) stream.metadata[AVStreamMetadataKey.TITLE] = source.title
+      if (source.language) {
+        stream.metadata[AVStreamMetadataKey.LANGUAGE] = source.language
+      }
+      if (source.title) {
+        stream.metadata[AVStreamMetadataKey.TITLE] = source.title
+      }
       source.stream = stream
       this.formatContext.streams.push(stream)
     }
     catch (error) {
-      if (source.taskId === taskId) await this.closeSubtitleRendition(source)
-      if (signal?.aborted) throw signal.reason
+      if (source.taskId === taskId) {
+        await this.closeSubtitleRendition(source)
+      }
+      if (signal?.aborted) {
+        throw signal.reason
+      }
       throw error
     }
     finally {
@@ -1618,13 +1678,17 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private async closeSubtitleRendition(source: SubtitleSource) {
-    if (source.kind !== 'rendition' || !source.taskId) return
+    if (source.kind !== 'rendition' || !source.taskId) {
+      return
+    }
     const taskId = source.taskId
     source.taskId = null
     source.running = false
-    this.formatContext.streams = this.formatContext.streams.filter(stream => stream !== source.stream)
+    this.formatContext.streams = this.formatContext.streams.filter((stream) => stream !== source.stream)
     source.stream = null
-    if (this.subtitleTaskId === taskId) this.subtitleTaskId = ''
+    if (this.subtitleTaskId === taskId) {
+      this.subtitleTaskId = ''
+    }
     await AVPlayer.IOThread.closeSubtitleChannel(this.taskId, taskId)
     await AVPlayer.DemuxerThread.unregisterTask(taskId)
   }
@@ -1632,7 +1696,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private async releaseSubtitle(slot: SubtitleState) {
     const { render, source } = slot
     slot.caption = undefined
-    if (!render) return
+    if (!render) {
+      return
+    }
     slot.render = null
     await render.beforeSeek()
     await AVPlayer.DemuxerThread.disconnectSubtitle(source.taskId, source.stream.index)
@@ -1649,26 +1715,42 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     else if (source.kind === 'external' || !this.isLive_) {
       const flags = source.kind === 'external' ? AVSeekFlags.FRAME : AVSeekFlags.TIMESTAMP
       const result = await AVPlayer.DemuxerThread.seek(source.taskId, position < 0n ? 0n : position, flags, source.stream.index)
-      if (result < 0n) throw Error('Cannot seek subtitle stream')
+      if (result < 0n) {
+        throw Error('Cannot seek subtitle stream')
+      }
     }
   }
 
   private async attachSubtitle(source: SubtitleSource, index: SubtitleSlot, signal: AbortSignal) {
-    if (this.isMediaStreamMode()) throw Error('Subtitle rendering requires a video surface')
+    if (this.isMediaStreamMode()) {
+      throw Error('Subtitle rendering requires a video surface')
+    }
     const slot = this.subtitleSlots[index]
     const other = this.subtitleSlots[1 - index]
-    if (slot.source === source && (slot.render || slot.caption)) return
-    if ((other.render || other.caption) && other.source === source) throw Error('Subtitle stream is already selected')
-    if (signal.aborted) throw signal.reason
+    if (slot.source === source && (slot.render || slot.caption)) {
+      return
+    }
+    if ((other.render || other.caption) && other.source === source) {
+      throw Error('Subtitle stream is already selected')
+    }
+    if (signal.aborted) {
+      throw signal.reason
+    }
     if (source.kind === 'caption') {
-      if (!this.closedCaptions || !source.caption || this.stopPending) throw Error('Closed captions unavailable')
+      if (!this.closedCaptions || !source.caption || this.stopPending) {
+        throw Error('Closed captions unavailable')
+      }
       await this.releaseSubtitle(slot)
       slot.source = source
       slot.caption = source.caption.cursor()
-      if (index === 0) this.subtitleTaskId = ''
+      if (index === 0) {
+        this.subtitleTaskId = ''
+      }
       return
     }
-    if (source.kind === 'rendition' && !source.stream) await this.openSubtitleRendition(source, signal)
+    if (source.kind === 'rendition' && !source.stream) {
+      await this.openSubtitleRendition(source, signal)
+    }
     const { stream, taskId } = source
     if (!stream || !this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType)) {
       throw Error('Unsupported subtitle stream')
@@ -1679,10 +1761,16 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     let render: SubtitleRender
     let connected = false
     const parent = this.taskId
-    const cancel = () => { AVPlayer.IOThread.closeSubtitleChannel(parent, taskId).catch(() => {}) }
-    if (source.kind === 'rendition') signal.addEventListener('abort', cancel, { once: true })
+    const cancel = () => {
+      AVPlayer.IOThread.closeSubtitleChannel(parent, taskId).catch(() => {})
+    }
+    if (source.kind === 'rendition') {
+      signal.addEventListener('abort', cancel, { once: true })
+    }
     try {
-      if (signal.aborted) throw signal.reason
+      if (signal.aborted) {
+        throw signal.reason
+      }
       render = new (await import('./subtitle/SubtitleRender')).default({
         delegateBitmapSubtitles: this.options.delegateBitmapSubtitles,
         documentFormat: this.documentFormat(stream),
@@ -1702,32 +1790,50 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       // Worker exceptions can arrive as numeric error codes. Never install a
       // renderer on a discarded port: neither pull nor cancelPull could finish.
       const ready = await AVPlayer.DemuxerThread.connectStreamTask.transfer(port).invoke(taskId, stream.index, port, position)
-      if (ready !== true) throw Error('Cannot connect subtitle stream')
+      if (ready !== true) {
+        throw Error('Cannot connect subtitle stream')
+      }
       connected = true
       if (source.kind !== 'embedded') {
-        if (source.running || position > 0n) await this.positionSubtitle(source, position)
+        if (source.running || position > 0n) {
+          await this.positionSubtitle(source, position)
+        }
         if (!source.running) {
           await AVPlayer.DemuxerThread.startDemux(taskId, source.kind === 'rendition' && this.isLive_, 10)
           source.running = true
         }
       }
-      if (this.stopPending) throw Error('Subtitle session ended')
-      if (signal.aborted) throw signal.reason
+      if (this.stopPending) {
+        throw Error('Subtitle session ended')
+      }
+      if (signal.aborted) {
+        throw signal.reason
+      }
       // Commit ownership atomically. Late aborts must never tear down a
       // successfully installed renderer or a subsequent use of this slot.
       signal.removeEventListener('abort', cancel)
       await this.releaseSubtitle(slot)
       slot.source = source
       slot.render = render
-      if (source.kind === 'rendition' && index === 0) this.subtitleTaskId = taskId
-      else if (index === 0 || this.subtitleTaskId === taskId) this.subtitleTaskId = ''
-      if (this.status !== AVPlayerStatus.PLAYING) render.start()
+      if (source.kind === 'rendition' && index === 0) {
+        this.subtitleTaskId = taskId
+      }
+      else if (index === 0 || this.subtitleTaskId === taskId) {
+        this.subtitleTaskId = ''
+      }
+      if (this.status !== AVPlayerStatus.PLAYING) {
+        render.start()
+      }
     }
     catch (error) {
-      if (connected) await AVPlayer.DemuxerThread.disconnectSubtitle(taskId, stream.index)
+      if (connected) {
+        await AVPlayer.DemuxerThread.disconnectSubtitle(taskId, stream.index)
+      }
       render?.destroy()
       await this.closeSubtitleRendition(source)
-      if (signal.aborted) throw signal.reason
+      if (signal.aborted) {
+        throw signal.reason
+      }
       throw error
     }
     finally {
@@ -1736,7 +1842,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private async prepareSubtitleSeek() {
-    await Promise.all(this.subtitleSlots.map(slot => slot.render?.beforeSeek()))
+    await Promise.all(this.subtitleSlots.map((slot) => slot.render?.beforeSeek()))
     const offsets: [number, number][] = []
     for (const slot of this.subtitleSlots) {
       if (slot.render && slot.source.kind === 'embedded' && slot.source.taskId === this.taskId) {
@@ -1748,7 +1854,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
   private async seekIndependentSubtitles(time: bigint) {
     await Promise.all(this.subtitleSlots.map(async ({ render, source }) => {
-      if (!render || source.kind === 'embedded') return
+      if (!render || source.kind === 'embedded') {
+        return
+      }
       await this.positionSubtitle(source, time - render.getDelay() - render.getPreroll()).catch(() => {
         logger.warn('Failed to seek a subtitle stream')
       })
@@ -1756,7 +1864,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private startSubtitles() {
-    this.subtitleSlots.forEach(slot => slot.render?.start())
+    this.subtitleSlots.forEach((slot) => slot.render?.start())
   }
 
   /**
@@ -2116,8 +2224,12 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
 
     const formatOptions: Data = object.extend({}, options.formatOptions || {})
-    if (this.closedCaptions) formatOptions.collectClosedCaptions = true
-    if (this.options.delegateDocumentSubtitles) formatOptions.preserveSubtitleDocuments = true
+    if (this.closedCaptions) {
+      formatOptions.collectClosedCaptions = true
+    }
+    if (this.options.delegateDocumentSubtitles) {
+      formatOptions.preserveSubtitleDocuments = true
+    }
 
     if (defined(ENABLE_PROTOCOL_DASH) && this.isDash()
       || defined(ENABLE_PROTOCOL_HLS) && this.isHls()
@@ -2251,7 +2363,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     if (defined(ENABLE_SUBTITLE_RENDER) && (this.isHls() || this.isDash())) {
       const manifest = await AVPlayer.IOThread.getSubtitleList(this.taskId)
       if (this.closedCaptions && 'captions' in manifest && manifest.captions) {
-        const video = formatContext.streams.find(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO)
+        const video = formatContext.streams.find((stream) => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO)
         if (video) {
           for (const { id, language, title } of manifest.captions) {
             const analog = id.startsWith('CC')
@@ -2567,8 +2679,10 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       const mediaSource = await AVPlayer.MSEThread.getMediaSource(this.taskId)
 
       if (mediaSource) {
-        this.detachMediaSource = attachMediaSource(this.video || this.audio, mediaSource,
-          await AVPlayer.MSEThread.isManagedMediaSource(this.taskId), this.nativeHlsUrl)
+        this.detachMediaSource = attachMediaSource(
+          this.video || this.audio, mediaSource,
+          await AVPlayer.MSEThread.isManagedMediaSource(this.taskId), this.nativeHlsUrl
+        )
         this.handleTimeupdate(this.video || this.audio)
       }
       // 没有音频设置 mute
@@ -2821,8 +2935,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       }
       else {
         const channels = this.formatContext.streams
-          .filter(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
-          .map(stream => stream.codecpar.chLayout.nbChannels)
+          .filter((stream) => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
+          .map((stream) => stream.codecpar.chLayout.nbChannels)
         this.playChannels = configureAudioDestination(AVPlayer.audioContext.destination, channels)
       }
 
@@ -2889,7 +3003,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
           onStutter: () => {
             this.onAudioStutter()
           },
-          onOutputClock: span => {
+          onOutputClock: (span) => {
             outputClock?.add(span, AVPlayer.audioContext.outputLatency || 0)
           }
         },
@@ -3027,12 +3141,16 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         if (this.jitterBufferController) {
           this.jitterBufferController.start()
         }
-        if (defined(ENABLE_SUBTITLE_RENDER)) this.startSubtitles()
+        if (defined(ENABLE_SUBTITLE_RENDER)) {
+          this.startSubtitles()
+        }
       })
     }
 
-    const requestedAudio = selectInitialAudioTrack(this.formatContext.streams, options.audio ? options.audioStreamId : undefined,
-      stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
+    const requestedAudio = selectInitialAudioTrack(
+      this.formatContext.streams, options.audio ? options.audioStreamId : undefined,
+      (stream) => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO
+    )
     this.status = AVPlayerStatus.PLAYING
     this.fire(eventType.PLAYING)
 
@@ -3049,11 +3167,13 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
 
     if (defined(ENABLE_SUBTITLE_RENDER) && !this.isMediaStreamMode()) {
-      const candidates = this.formatContext.streams.filter(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE
+      const candidates = this.formatContext.streams.filter((stream) => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE
         && this.isCodecIdSupported(stream.codecpar.codecId, AVMediaType.AVMEDIA_TYPE_SUBTITLE))
       const initial = options.subtitleStreamId ?? (options.subtitle
         ? this.findBestStream(candidates, AVMediaType.AVMEDIA_TYPE_SUBTITLE)?.id : undefined)
-      if (initial != null && initial >= 0) await this.selectSubtitle(initial)
+      if (initial != null && initial >= 0) {
+        await this.selectSubtitle(initial)
+      }
       if (options.secondarySubtitleStreamId != null && options.secondarySubtitleStreamId >= 0) {
         await this.selectSubtitle(options.secondarySubtitleStreamId, 1)
       }
@@ -3174,7 +3294,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       if (this.jitterBufferController) {
         this.jitterBufferController.start()
       }
-      if (defined(ENABLE_SUBTITLE_RENDER)) this.startSubtitles()
+      if (defined(ENABLE_SUBTITLE_RENDER)) {
+        this.startSubtitles()
+      }
     })
   }
 
@@ -3217,7 +3339,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         if (this.jitterBufferController) {
           this.jitterBufferController.stop()
         }
-        if (defined(ENABLE_SUBTITLE_RENDER)) this.subtitleSlots.forEach(slot => slot.render?.pause())
+        if (defined(ENABLE_SUBTITLE_RENDER)) {
+          this.subtitleSlots.forEach((slot) => slot.render?.pause())
+        }
       })
     }
     else {
@@ -3247,7 +3371,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       await options.onBeforeSeek()
     }
 
-    if (defined(ENABLE_SUBTITLE_RENDER)) await this.prepareSubtitleSeek()
+    if (defined(ENABLE_SUBTITLE_RENDER)) {
+      await this.prepareSubtitleSeek()
+    }
 
     let seekedTimestamp = NOPTS_VALUE_BIGINT
 
@@ -3496,9 +3622,11 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       const video = this.findBestStream(streams, AVMediaType.AVMEDIA_TYPE_VIDEO, true)
       const audio = this.findBestStream(streams, AVMediaType.AVMEDIA_TYPE_AUDIO, false)
       if (!audio || !video || this.isAttachmentPicture(video) || video.metadata[AVStreamMetadataKey.ENCRYPTION]
-        || !getMseVideoType(video.codecpar)) return -1
-      return selectHybridAudio(streams.filter(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
-        .map(stream => {
+        || !getMseVideoType(video.codecpar)) {
+        return -1
+      }
+      return selectHybridAudio(streams.filter((stream) => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
+        .map((stream) => {
           const codec = stream.codecpar.codecId
           return {
             id: stream.id,
@@ -3573,9 +3701,15 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   private documentFormat(stream?: AVStreamInterface): 'ttml' | 'tx3g' | undefined {
-    if (!stream || !this.options.delegateDocumentSubtitles) return
-    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TTML) return 'ttml'
-    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MOV_TEXT && stream.metadata.tx3g) return 'tx3g'
+    if (!stream || !this.options.delegateDocumentSubtitles) {
+      return
+    }
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TTML) {
+      return 'ttml'
+    }
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MOV_TEXT && stream.metadata.tx3g) {
+      return 'tx3g'
+    }
   }
 
   /** Manifest tracks can resolve to XML or MP4 only after selection. */
@@ -3586,7 +3720,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   public readDocumentSubtitles(generation: number, slot: SubtitleSlot = 0) {
     const state = this.subtitleSlots[slot]
     const update = state.render?.readDocumentSubtitles(generation)
-    if (!update || update.format !== 'ttml' && update.format !== 'tx3g') return null
+    if (!update || update.format !== 'ttml' && update.format !== 'tx3g') {
+      return null
+    }
     const stream = state.source.stream
     return {
       ...update, format: update.format,
@@ -3598,7 +3734,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   /** Drain transferable bitmap packets. A seek or track change starts a new generation. */
   public readBitmapSubtitles(generation: number, slot: SubtitleSlot = 0) {
     const state = this.subtitleSlots[slot]
-    if (state.caption) return state.caption(generation)
+    if (state.caption) {
+      return state.caption(generation)
+    }
     const update = state.render?.readBitmapSubtitles(generation) ?? null
     return update?.format === 'teletext' ? { ...update, language: state.source?.language } : update
   }
@@ -3676,7 +3814,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
     let resolve: () => void
     this.subtitleGeneration++
-    this.subtitleRequests.forEach(requests => requests.forEach(request => request.abort()))
+    this.subtitleRequests.forEach((requests) => requests.forEach((request) => request.abort()))
     this.stopPending = new Promise((r) => {
       resolve = r
     })
@@ -3710,8 +3848,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
     if (defined(ENABLE_SUBTITLE_RENDER)) {
       await this.subtitleUpdate
-      await Promise.all(this.subtitleSlots.map(slot => this.releaseSubtitle(slot)))
-      await Promise.all(this.subtitleSources.map(source => this.closeSubtitleRendition(source)))
+      await Promise.all(this.subtitleSlots.map((slot) => this.releaseSubtitle(slot)))
+      await Promise.all(this.subtitleSources.map((source) => this.closeSubtitleRendition(source)))
     }
     if (this.VideoRenderThread) {
       await this.VideoRenderThread.unregisterTask(this.taskId)
@@ -3818,13 +3956,17 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   /** Set the on-demand playback rate. The recommended range is 0.5x to 2x. */
   public setPlaybackRate(rate: number) {
     if (!this.isLive_) {
-      if (!Number.isFinite(rate)) return
+      if (!Number.isFinite(rate)) {
+        return
+      }
       const requested = restrain(rate, 0.3, 15)
       if (defined(ENABLE_MSE) && this.useMSE) {
         // A browser may reject a rate outside its supported range. Set the
         // element first so the pipeline cannot advance on a different clock.
         const element = this.video || this.audio
-        if (element) element.playbackRate = requested
+        if (element) {
+          element.playbackRate = requested
+        }
         this.playRate = element ? element.playbackRate : requested
         AVPlayer.MSEThread?.setPlayRate(this.taskId, this.playRate)
       }
@@ -4071,14 +4213,18 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    */
   public setSubtitleDelay(delay: int32, index: SubtitleSlot = 0) {
     const slot = this.subtitleSlots[index]
-    if (!defined(ENABLE_SUBTITLE_RENDER) || slot.delay === delay || !Number.isSafeInteger(delay)) return
+    if (!defined(ENABLE_SUBTITLE_RENDER) || slot.delay === delay || !Number.isSafeInteger(delay)) {
+      return
+    }
     slot.delay = delay
     slot.render?.setDelay(static_cast<int64>(delay))
     this.fire(eventType.SUBTITLE_DELAY_CHANGE, [delay, index])
     if (slot.render) {
       const render = slot.render
       this.updateSubtitles(async () => {
-        if (render !== slot.render || slot.delay !== delay) return
+        if (render !== slot.render || slot.delay !== delay) {
+          return
+        }
         await render.beforeSeek()
         try {
           await this.positionSubtitle(slot.source, this.currentTime - render.getDelay() - render.getPreroll())
@@ -4098,13 +4244,17 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * can be enabled again unless the other slot now owns that stream. */
   public setSubtitleEnable(enable: boolean, index: SubtitleSlot = 0) {
     if (!enable) {
-      this.subtitleRequests[index].forEach(request => request.abort())
+      this.subtitleRequests[index].forEach((request) => request.abort())
       return this.updateSubtitles(() => this.releaseSubtitle(this.subtitleSlots[index]))
     }
-    return this.requestSubtitle(index, async signal => {
-      if (!defined(ENABLE_SUBTITLE_RENDER)) return
+    return this.requestSubtitle(index, async (signal) => {
+      if (!defined(ENABLE_SUBTITLE_RENDER)) {
+        return
+      }
       const slot = this.subtitleSlots[index]
-      if (slot.source && !slot.render && !slot.caption) await this.attachSubtitle(slot.source, index, signal)
+      if (slot.source && !slot.render && !slot.caption) {
+        await this.attachSubtitle(slot.source, index, signal)
+      }
     })
   }
 
@@ -4178,12 +4328,14 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @returns 
    */
   public async getSubtitleList(slot: SubtitleSlot = 0) {
-    const list = this.subtitleSources.filter(source => source.kind === 'rendition')
-    if (!list.length) return AVPlayer.IOThread?.getSubtitleList(this.taskId)
+    const list = this.subtitleSources.filter((source) => source.kind === 'rendition')
+    if (!list.length) {
+      return AVPlayer.IOThread?.getSubtitleList(this.taskId)
+    }
     const source = this.subtitleSlots[slot].source ?? (slot === 0 && this.subtitleTaskId
-      ? list.find(item => item.taskId === this.subtitleTaskId) : undefined)
+      ? list.find((item) => item.taskId === this.subtitleTaskId) : undefined)
     return {
-      list: list.map(item => ({ lang: item.language, codec: item.title })),
+      list: list.map((item) => ({ lang: item.language, codec: item.title })),
       selectedIndex: source?.kind === 'rendition' ? source.index : -1
     }
   }
@@ -4221,7 +4373,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @returns 
    */
   public hasSubtitle() {
-    return this.subtitleSlots.some(slot => !!slot.source)
+    return this.subtitleSlots.some((slot) => !!slot.source)
   }
 
   /**
@@ -4452,7 +4604,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
         this.selectedVideoStream = stream
 
         if (defined(ENABLE_SUBTITLE_RENDER)) {
-          this.subtitleSlots.forEach(slot => slot.render?.updateVideoResolution(stream.codecpar.width, stream.codecpar.height))
+          this.subtitleSlots.forEach((slot) => slot.render?.updateVideoResolution(stream.codecpar.width, stream.codecpar.height))
         }
 
         this.status = this.lastStatus
@@ -4629,15 +4781,23 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
    * @returns
    */
   public async selectSubtitle(id: number, index: SubtitleSlot = 0, signal?: AbortSignal) {
-    if (!defined(ENABLE_SUBTITLE_RENDER)) return
-    if (signal?.aborted) throw signal.reason
-    this.subtitleRequests[index].forEach(request => request.abort())
-    return this.requestSubtitle(index, async pending => {
+    if (!defined(ENABLE_SUBTITLE_RENDER)) {
+      return
+    }
+    if (signal?.aborted) {
+      throw signal.reason
+    }
+    this.subtitleRequests[index].forEach((request) => request.abort())
+    return this.requestSubtitle(index, async (pending) => {
       const slot = this.subtitleSlots[index]
-      const source = this.subtitleSources.find(item => item.id === id)
-        || this.subtitleSources.find(item => item.kind === 'rendition' && item.index === id)
-      if (!source) throw Error('Subtitle stream unavailable')
-      if (slot.source === source && (slot.render || slot.caption)) return
+      const source = this.subtitleSources.find((item) => item.id === id)
+        || this.subtitleSources.find((item) => item.kind === 'rendition' && item.index === id)
+      if (!source) {
+        throw Error('Subtitle stream unavailable')
+      }
+      if (slot.source === source && (slot.render || slot.caption)) {
+        return
+      }
       const previous = slot.source?.id ?? -1
       this.fire(eventType.CHANGING, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, id, previous, index])
       await this.attachSubtitle(source, index, pending)
@@ -4920,16 +5080,22 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   /** @hidden */
   public onMSEDemand(enabled: boolean) {
     AVPlayer.DemuxerThread?.setPrefetchEnabled(this.taskId, enabled)
-    if (this.subTaskId) AVPlayer.DemuxerThread?.setPrefetchEnabled(this.subTaskId, enabled)
+    if (this.subTaskId) {
+      AVPlayer.DemuxerThread?.setPrefetchEnabled(this.subTaskId, enabled)
+    }
   }
 
   /** @hidden */
   public onMSEEviction(time: number) {
-    if (!this.useMSE || this.status !== AVPlayerStatus.PLAYED && this.status !== AVPlayerStatus.PAUSED) return
+    if (!this.useMSE || this.status !== AVPlayerStatus.PLAYED && this.status !== AVPlayerStatus.PAUSED) {
+      return
+    }
     const element = this.video || this.audio
-    if (!element || Math.abs(element.currentTime - time) > 0.5) return
+    if (!element || Math.abs(element.currentTime - time) > 0.5) {
+      return
+    }
     if (!this.isLive()) {
-      this.seek(BigInt(Math.round(element.currentTime * 1000))).catch(error => this.onError(error))
+      this.seek(BigInt(Math.round(element.currentTime * 1000))).catch((error) => this.onError(error))
     }
     else {
       const ranges = element.buffered

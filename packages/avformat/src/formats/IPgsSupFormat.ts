@@ -57,7 +57,9 @@ export default class IPgsSupFormat extends IFormat {
 
   public async readHeader(formatContext: AVIFormatContext) {
     const reader = formatContext.ioReader
-    if (!isSupHeader(await reader.peekBuffer(13))) return errorType.DATA_INVALID
+    if (!isSupHeader(await reader.peekBuffer(13))) {
+      return errorType.DATA_INVALID
+    }
     this.size = await reader.fileSize()
     const stream = formatContext.createStream()
     stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
@@ -69,15 +71,21 @@ export default class IPgsSupFormat extends IFormat {
 
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>) {
     const reader = formatContext.ioReader
-    if (this.size > 0n && reader.getPos() >= this.size) return IOError.END
+    if (this.size > 0n && reader.getPos() >= this.size) {
+      return IOError.END
+    }
     const display = await readSupDisplay(reader, this.previous)
-    if (!display) return errorType.DATA_INVALID
+    if (!display) {
+      return errorType.DATA_INVALID
+    }
     this.previous = display.pts
     const stream = formatContext.streams[0]
     avpacket.streamIndex = stream.index
     avpacket.timeBase = stream.timeBase
     avpacket.duration = 0n
-    if (display.key) avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+    if (display.key) {
+      avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+    }
     avpacket.dts = display.dts
     avpacket.pts = display.pts
     avpacket.pos = display.pos
@@ -91,15 +99,21 @@ export default class IPgsSupFormat extends IFormat {
     const reader = formatContext.ioReader
     const now = reader.getPos()
     const byByte = !!(flags & AVSeekFlags.BYTE)
-    if (byByte && this.size <= 0n) return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)
-    if (timestamp < 0n) timestamp = 0n
+    if (byByte && this.size <= 0n) {
+      return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)
+    }
+    if (timestamp < 0n) {
+      timestamp = 0n
+    }
     if (byByte && ((flags & AVSeekFlags.ANY) || timestamp >= this.size)) {
       await reader.seek(timestamp < this.size ? timestamp : this.size, false, false)
       this.previous = undefined
       return now
     }
-    const point = await this.index.locate(reader, this.size, timestamp, byByte, stream?.sampleIndexes ?? [],
-      () => reader.error === IOError.END)
+    const point = await this.index.locate(
+      reader, this.size, timestamp, byByte, stream?.sampleIndexes ?? [],
+      () => reader.error === IOError.END
+    )
     if (!point) {
       await reader.seek(now, false, false)
       return static_cast<int64>(errorType.DATA_INVALID)

@@ -17,7 +17,9 @@ export class VC1HeaderReader {
         this.entry = -1
         continue
       }
-      if (!this.length) continue
+      if (!this.length) {
+        continue
+      }
       if (this.length === this.bytes.length) {
         this.length = 0
         continue
@@ -29,14 +31,20 @@ export class VC1HeaderReader {
       else if (this.marker === 0x10d || this.marker === 0x10c) {
         const end = this.length - 4
         this.length = 0
-        if (end < 16 || this.entry < 9 || this.entry + 4 >= end) continue
+        if (end < 16 || this.entry < 9 || this.entry + 4 >= end) {
+          continue
+        }
         const fields: number[] = []
         for (let i = 4; i < this.entry && fields.length < 5; i++) {
           // Remove emulation prevention only for reading the sequence fields.
-          if (this.bytes[i] === 3 && !this.bytes[i - 1] && !this.bytes[i - 2] && this.bytes[i + 1] <= 3) continue
+          if (this.bytes[i] === 3 && !this.bytes[i - 1] && !this.bytes[i - 2] && this.bytes[i + 1] <= 3) {
+            continue
+          }
           fields.push(this.bytes[i])
         }
-        if (fields.length !== 5 || (fields[0] >>> 6) !== 3) continue
+        if (fields.length !== 5 || (fields[0] >>> 6) !== 3) {
+          continue
+        }
         return {
           width: 2 * (((fields[2] << 4) | (fields[3] >>> 4)) + 1),
           height: 2 * ((((fields[3] & 15) << 8) | fields[4]) + 1),

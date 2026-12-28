@@ -187,11 +187,15 @@ export default class Mp32RawFilter extends AVBSFilter {
       this.caches.push(item)
 
       i += frameLength
-      if (lastDts !== NOPTS_VALUE_BIGINT) lastDts += duration
+      if (lastDts !== NOPTS_VALUE_BIGINT) {
+        lastDts += duration
+      }
 
       if (!firstGot && hasCache) {
         firstGot = true
-        if (packetDts !== NOPTS_VALUE_BIGINT) lastDts = packetDts
+        if (packetDts !== NOPTS_VALUE_BIGINT) {
+          lastDts = packetDts
+        }
       }
     }
 

@@ -611,7 +611,9 @@ export default class IOReader implements BytesReader {
           await this.flush()
         }
         catch (error) {
-          if (this.error === IOError.END && str.length) return str
+          if (this.error === IOError.END && str.length) {
+            return str
+          }
           throw error
         }
       }
@@ -622,10 +624,14 @@ export default class IOReader implements BytesReader {
 
     if (await this.readUint8() === 0x0d) {
       try {
-        if (await this.peekUint8() === 0x0a) await this.readUint8()
+        if (await this.peekUint8() === 0x0a) {
+          await this.readUint8()
+        }
       }
       catch (error) {
-        if (this.error !== IOError.END) throw error
+        if (this.error !== IOError.END) {
+          throw error
+        }
       }
     }
 

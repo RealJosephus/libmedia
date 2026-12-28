@@ -123,7 +123,9 @@ export default function initStream(formatContext: AVIFormatContext, pid: PID, st
         case 0x86: {
           if (stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
             const services = captionServiceDescriptor(descriptor.buffer)
-            if (services.length) stream.metadata.captionServices = (stream.metadata.captionServices || []).concat(services)
+            if (services.length) {
+              stream.metadata.captionServices = (stream.metadata.captionServices || []).concat(services)
+            }
           }
           break
         }
@@ -135,7 +137,9 @@ export default function initStream(formatContext: AVIFormatContext, pid: PID, st
             && !stream.codecpar.extradataSize && payload?.length >= 8 && payload.length % 8 === 0) {
             stream.metadata[AVStreamMetadataKey.LANGUAGE] = String.fromCharCode(payload[0], payload[1], payload[2])
             const pages = new Uint8Array(payload.length / 2)
-            for (let at = 0; at < payload.length; at += 8) pages.set(payload.subarray(at + 4, at + 8), at / 2)
+            for (let at = 0; at < payload.length; at += 8) {
+              pages.set(payload.subarray(at + 4, at + 8), at / 2)
+            }
             stream.codecpar.extradata = avMalloc(pages.length)
             memcpyFromUint8Array(stream.codecpar.extradata, pages.length, pages)
             stream.codecpar.extradataSize = pages.length

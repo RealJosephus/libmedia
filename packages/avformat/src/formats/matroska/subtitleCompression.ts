@@ -6,7 +6,9 @@ export const mediaBlockLimit = 64 * 1024 * 1024
 // ContentEncodingOrder is the encoder's order. Decode in the reverse order,
 // keeping the frame and CodecPrivate scopes separate on the same track.
 export function contentEncodings(entries: readonly TrackEncoding[]) {
-  if (!entries.length) return null
+  if (!entries.length) {
+    return null
+  }
   const sorted = entries.slice().sort((a, b) => (b.order ?? 0) - (a.order ?? 0))
   const orders = new Set<number>()
   for (const entry of sorted) {
@@ -32,7 +34,9 @@ async function inflate(source: Uint8Array, limit: number) {
     reader = new Blob([Uint8Array.from(source)]).stream().pipeThrough(new DecompressionStream('deflate')).getReader()
     while (true) {
       const chunk = await reader.read()
-      if (chunk.done) break
+      if (chunk.done) {
+        break
+      }
       length += chunk.value.byteLength
       if (length > limit) {
         await reader.cancel()
@@ -47,7 +51,9 @@ async function inflate(source: Uint8Array, limit: number) {
   finally {
     reader?.releaseLock()
   }
-  if (chunks.length === 1) return chunks[0]
+  if (chunks.length === 1) {
+    return chunks[0]
+  }
   const data = new Uint8Array(length)
   let pos = 0
   for (const chunk of chunks) {
@@ -57,15 +63,23 @@ async function inflate(source: Uint8Array, limit: number) {
   return data
 }
 
-export async function decodeContentData(source: Uint8Array, encodings: readonly TrackEncoding[], scope: 1 | 2,
-  limit = subtitleBlockLimit): Promise<Uint8Array | null> {
-  if (source.length > limit) return null
+export async function decodeContentData(
+  source: Uint8Array, encodings: readonly TrackEncoding[], scope: 1 | 2,
+  limit = subtitleBlockLimit
+): Promise<Uint8Array | null> {
+  if (source.length > limit) {
+    return null
+  }
   let data = source
   for (const entry of encodings) {
-    if (!((entry.scope ?? 1) & scope)) continue
+    if (!((entry.scope ?? 1) & scope)) {
+      continue
+    }
     if (entry.compression.algo === 3) {
       const header = entry.compression.settings.data
-      if (header.length + data.length > limit) return null
+      if (header.length + data.length > limit) {
+        return null
+      }
       const expanded = new Uint8Array(header.length + data.length)
       expanded.set(header)
       expanded.set(data, header.length)
@@ -73,7 +87,9 @@ export async function decodeContentData(source: Uint8Array, encodings: readonly 
     }
     else {
       const expanded = await inflate(data, limit)
-      if (!expanded) return null
+      if (!expanded) {
+        return null
+      }
       data = expanded
     }
   }

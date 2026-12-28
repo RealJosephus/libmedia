@@ -4,7 +4,9 @@ export default class VideoAppendWindow {
   private started = 0
 
   add(now: number) {
-    if (this.frames === 0) this.started = now
+    if (this.frames === 0) {
+      this.started = now
+    }
     this.frames++
   }
 

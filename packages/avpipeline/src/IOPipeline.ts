@@ -181,7 +181,9 @@ export default class IOPipeline extends Pipeline {
               const segment = (ioLoader as DashIOLoader | HlsIOLoader).getSubtitleSegment(channel)
               ipcPort.reply(request, { len, segment })
             }
-            else ipcPort.reply(request, len)
+            else {
+              ipcPort.reply(request, len)
+            }
           }
           catch (error) {
             if (!this.tasks.has(options.taskId)) {

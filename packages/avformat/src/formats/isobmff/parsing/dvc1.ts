@@ -32,7 +32,9 @@ import { avFree, avMalloc, AVCodecID, AVPacketSideDataType, type AVStream } from
 export default async function read(ioReader: IOReader, stream: AVStream, atom: Atom, isobmffContext: IsobmffContext) {
 
   const extradata = await readVC1DecoderConfig(ioReader, atom.size)
-  if (!extradata) return
+  if (!extradata) {
+    return
+  }
   stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_VC1
   if (isobmffContext.foundMoov) {
     stream.sideData[AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA] = extradata
@@ -40,7 +42,9 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
   }
   const data: pointer<uint8> = avMalloc(extradata.length)
   memcpyFromUint8Array(data, extradata.length, extradata)
-  if (stream.codecpar.extradata) avFree(stream.codecpar.extradata)
+  if (stream.codecpar.extradata) {
+    avFree(stream.codecpar.extradata)
+  }
   stream.codecpar.extradata = data
   stream.codecpar.extradataSize = extradata.length
 }

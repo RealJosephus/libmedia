@@ -13,7 +13,9 @@ export function configureAudioDestination(destination: Pick<AudioDestinationNode
   const maximum = destination.maxChannelCount || destination.channelCount || 2
   const channels = Math.min(maximum, Math.max(0, ...tracks) || 2)
   if (destination.channelCount < channels) {
-    try { destination.channelCount = channels }
+    try {
+      destination.channelCount = channels
+    }
     catch { /* A fixed destination can report a larger physical maximum. */ }
   }
   return Math.min(channels, destination.channelCount || maximum)

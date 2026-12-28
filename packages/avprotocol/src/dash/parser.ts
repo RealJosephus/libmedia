@@ -287,7 +287,9 @@ function parsePeriod(result: MPD, period: Period, url: string, periodStart = 0, 
       }
       const subtitle = contentType === 'text' || mimeType === 'text/vtt' || mimeType === 'application/ttml+xml'
         || mimeType === 'application/mp4'
-      if (subtitle) codecs = rItem.codecs ?? asItem.codecs ?? ''
+      if (subtitle) {
+        codecs = rItem.codecs ?? asItem.codecs ?? ''
+      }
       if (rItem.SegmentBase || (subtitle && (rItem.BaseURL || asItem.BaseURL) && !rItem.SegmentTemplate
         && !asItem.SegmentTemplate && !segmentList)) {
         if (mimeType === 'video/mp4' || contentType === 'video') {
@@ -507,8 +509,10 @@ function parsePeriod(result: MPD, period: Period, url: string, periodStart = 0, 
             protection,
             lang
           })
-          bindSubtitlePeriod(list.mediaList.subtitle[list.mediaList.subtitle.length - 1], periodStart, list.duration,
-            ST?.presentationTimeOffset ? Number(ST.presentationTimeOffset) / timescale : 0, !!ST?.SegmentTimeline)
+          bindSubtitlePeriod(
+            list.mediaList.subtitle[list.mediaList.subtitle.length - 1], periodStart, list.duration,
+            ST?.presentationTimeOffset ? Number(ST.presentationTimeOffset) / timescale : 0, !!ST?.SegmentTimeline
+          )
         }
       }
     })
@@ -579,7 +583,7 @@ export default function parser(xml: string, url: string) {
         }
       })
       list[i].mediaList.subtitle.forEach((subtitle) => {
-        const prev = mediaList.mediaList.subtitle.find(p => sameSubtitle(subtitle, p))
+        const prev = mediaList.mediaList.subtitle.find((p) => sameSubtitle(subtitle, p))
         if (prev) {
           prev.mediaSegments = (prev.mediaSegments || []).concat(subtitle.mediaSegments || [])
         }

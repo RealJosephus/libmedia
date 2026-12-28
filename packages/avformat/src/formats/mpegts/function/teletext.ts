@@ -12,10 +12,14 @@ export type TeletextPage = {
 export function teletextPages(descriptors: readonly Descriptor[]) {
   const pages = new Map<number, TeletextPage>()
   for (const { tag, buffer } of descriptors) {
-    if ((tag !== 0x56 && tag !== 0x46) || !buffer || buffer.length % 5) continue
+    if ((tag !== 0x56 && tag !== 0x46) || !buffer || buffer.length % 5) {
+      continue
+    }
     for (let i = 0; i < buffer.length; i += 5) {
       const selector = buffer[i + 3], type = selector >>> 3, bcd = buffer[i + 4]
-      if ((type !== 2 && type !== 5) || (bcd & 15) > 9 || (bcd >> 4) > 9) continue
+      if ((type !== 2 && type !== 5) || (bcd & 15) > 9 || (bcd >> 4) > 9) {
+        continue
+      }
       const page = ((selector & 7) || 8) * 100 + (bcd >> 4) * 10 + (bcd & 15)
       const code = String.fromCharCode(buffer[i], buffer[i + 1], buffer[i + 2])
       const language = /^[a-z]{3}$/i.test(code) ? code.toLowerCase() : 'und'

@@ -16,7 +16,7 @@ export default class AssDialogueBuffer {
 
   append(line: string, end: bigint, position: bigint) {
     if (++this.arrivals % 64 === 0) {
-      const retained = this.cues.filter(cue => cue.end > position)
+      const retained = this.cues.filter((cue) => cue.end > position)
       if (retained.length !== this.cues.length) {
         this.cues = retained
         this.generation = ++nextGeneration
@@ -27,8 +27,10 @@ export default class AssDialogueBuffer {
 
   read(generation: number, count: number) {
     const reset = generation !== this.generation || count < 0 || count > this.cues.length
-    if (!reset && count === this.cues.length) return null
-    const lines = this.cues.slice(reset ? 0 : count).map(cue => cue.line)
+    if (!reset && count === this.cues.length) {
+      return null
+    }
+    const lines = this.cues.slice(reset ? 0 : count).map((cue) => cue.line)
     return { generation: this.generation, count: this.cues.length, header: reset ? this.header : undefined,
       dialogues: lines.length ? lines.join('\n') + '\n' : '' }
   }

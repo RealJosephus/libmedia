@@ -24,7 +24,9 @@ export default async function read(reader: IOReader, stream: AVStream, atom: Ato
   }
   const data: pointer<uint8> = avMalloc(config.length)
   memcpyFromUint8Array(data, config.length, config)
-  if (stream.codecpar.extradata) avFree(stream.codecpar.extradata)
+  if (stream.codecpar.extradata) {
+    avFree(stream.codecpar.extradata)
+  }
   stream.codecpar.extradata = data
   stream.codecpar.extradataSize = config.length
   const view = new DataView(cookie.buffer, cookie.byteOffset, cookie.byteLength)

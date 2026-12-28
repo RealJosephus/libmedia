@@ -307,7 +307,9 @@ export default async function compile(source: WebAssemblySource, options: Compil
   let response: Response
   let abortController: AbortController
   if (is.string(source.source)) {
-    if (typeof AbortController === 'function') abortController = new AbortController()
+    if (typeof AbortController === 'function') {
+      abortController = new AbortController()
+    }
     response = await fetchWasmResponse(source.source, abortController?.signal)
   }
 

@@ -279,16 +279,24 @@ export default class SubtitleRender {
     this.loop = new LoopTask(() => {
 
       if (this.bitmap) {
-        if (this.ended) this.loop.stop()
-        else if (this.bitmaps.canPull()) this.pull()
+        if (this.ended) {
+          this.loop.stop()
+        }
+        else if (this.bitmaps.canPull()) {
+          this.pull()
+        }
         return
       }
 
       const currentTime = this.options.getCurrentTime() - this.delay
       if (this.render instanceof BitmapRender) {
         const scheduled = this.render.clear(currentTime)
-        if (!this.ended && this.render.canPull()) this.pull()
-        else if (this.ended && !scheduled) this.loop.stop()
+        if (!this.ended && this.render.canPull()) {
+          this.pull()
+        }
+        else if (this.ended && !scheduled) {
+          this.loop.stop()
+        }
         return
       }
       const hasActiveDialogues = this.textTrack ? this.renderText(currentTime) : this.render.clear(currentTime)
@@ -353,7 +361,8 @@ export default class SubtitleRender {
     const teletext = codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_TELETEXT
     const arib = codecpar.codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION
     const xsub = codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB
-    this.bitmap = !!this.options.documentFormat || (pgs && !!this.options.delegateBitmapSubtitles) || dvb || arib || teletext || xsub || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+    this.bitmap = !!this.options.documentFormat || (pgs && !!this.options.delegateBitmapSubtitles) || dvb || arib || teletext || xsub
+      || codecpar.codecId === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
     this.textTrack = !pgs && !this.bitmap && codecpar.codecId !== AVCodecID.AV_CODEC_ID_ASS && codecpar.codecId !== AVCodecID.AV_CODEC_ID_SSA
     if (xsub) {
       // The AVI bitmap format carries the original projection surface and
@@ -367,21 +376,27 @@ export default class SubtitleRender {
       return
     }
     if (this.bitmap) {
-      this.bitmaps.open(this.options.documentFormat
+      this.bitmaps.open(
+        this.options.documentFormat
         || (pgs ? 'pgs' : dvb ? 'dvb' : arib ? 'arib' : teletext ? 'teletext' : 'vobsub'),
-        codecpar.extradataSize ? mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize)) : undefined)
+        codecpar.extradataSize ? mapUint8Array(codecpar.extradata, reinterpret_cast<size>(codecpar.extradataSize)) : undefined
+      )
       return
     }
     this.decoder = new SubtitleDecoder({
       onReceiveSubtitle: (subtitle) => {
         if (this.render instanceof BitmapRender) {
           this.render.render(subtitle)
-          if (this.active) this.render.clear(this.options.getCurrentTime() - this.delay)
+          if (this.active) {
+            this.render.clear(this.options.getCurrentTime() - this.delay)
+          }
           return
         }
         for (let i = 0; i < subtitle.rects.length; i++) {
           const rect = subtitle.rects[i]
-          if (rect.text == null) continue
+          if (rect.text == null) {
+            continue
+          }
           if (rect.type === AVSubtitleType.SUBTITLE_ASS) {
             const event = parseEvent(this.formats, rect.text)
             if (event.Start == null) {
@@ -395,9 +410,13 @@ export default class SubtitleRender {
           }
           else {
             const webvtt = rect.type === AVSubtitleType.SUBTITLE_WEBVTT
-            this.textCues.append(subtitle.pts, subtitle.duration, rect.text, webvtt, this.options.getCurrentTime() - this.delay,
-              rect.settings, rect.identifier)
-            if (this.active && !this.loop.isStarted()) this.renderText(this.options.getCurrentTime() - this.delay)
+            this.textCues.append(
+              subtitle.pts, subtitle.duration, rect.text, webvtt, this.options.getCurrentTime() - this.delay,
+              rect.settings, rect.identifier
+            )
+            if (this.active && !this.loop.isStarted()) {
+              this.renderText(this.options.getCurrentTime() - this.delay)
+            }
             this.queue.push(webvtt
               ? this.webvtt2AssEvent(rect.text, subtitle.pts, subtitle.pts + subtitle.duration)
               : this.text2AssEvent(rect.text, subtitle.pts, subtitle.pts + subtitle.duration))
@@ -409,13 +428,17 @@ export default class SubtitleRender {
   }
 
   private renderText(time: bigint) {
-    if (!this.active || this.delegatedText || this.delegatedAss || !this.textTrack || !(this.render instanceof AssRender)) return false
+    if (!this.active || this.delegatedText || this.delegatedAss || !this.textTrack || !(this.render instanceof AssRender)) {
+      return false
+    }
     const cues = this.textCues.read(Number(time))
     if (cues !== this.visibleText) {
       this.visibleText = cues
       this.render.clearAll()
       for (const event of cues) {
-        if (event.cue) this.render.renderWebVtt(event.cue)
+        if (event.cue) {
+          this.render.renderWebVtt(event.cue)
+        }
         else {
           const start = BigInt(event.start), end = BigInt(event.end)
           this.render.render(event.webvtt ? this.webvtt2AssEvent(event.text, start, end) : this.text2AssEvent(event.text, start, end))
@@ -461,12 +484,16 @@ export default class SubtitleRender {
   private pull() {
     const currentPort = this.currentPort
     const generation = this.packetGeneration
-    const request = this.packets.read<pointer<AVPacketRef> | AVPacketSerialize>(this.leftPorts.get(currentPort),
+    const request = this.packets.read<pointer<AVPacketRef> | AVPacketSerialize>(
+      this.leftPorts.get(currentPort),
       (packet, buffered) => this.consumePacket(packet, currentPort, generation, buffered),
-      this.bitmap ? () => this.options.getCurrentTime() - this.delay : undefined)
+      this.bitmap ? () => this.options.getCurrentTime() - this.delay : undefined
+    )
     if (this.bitmap && request) {
       return request.then(() => {
-        if (generation === this.packetGeneration && this.bitmapActive && this.loop && this.bitmaps.draining()) this.pull()
+        if (generation === this.packetGeneration && this.bitmapActive && this.loop && this.bitmaps.draining()) {
+          this.pull()
+        }
       })
     }
     if (this.render instanceof BitmapRender && request) {
@@ -475,7 +502,9 @@ export default class SubtitleRender {
       // first future composition, or when the slot is retired.
       return request.then(() => {
         if (generation === this.packetGeneration && this.active && !this.ended && this.loop
-          && this.render instanceof BitmapRender && this.render.canPull()) this.pull()
+          && this.render instanceof BitmapRender && this.render.canPull()) {
+          this.pull()
+        }
       })
     }
     return request
@@ -488,9 +517,15 @@ export default class SubtitleRender {
     const current = this.loop && currentPort === this.currentPort && generation === this.packetGeneration
     if (avpacket < 0) {
       if (current) {
-        if (this.bitmap) this.bitmaps.finish(avpacket !== IOError.END)
-        else if (avpacket === IOError.END) this.decoder?.flush()
-        else logger.debug(`SubtitleRender pull avpacket error, ret: ${avpacket}`)
+        if (this.bitmap) {
+          this.bitmaps.finish(avpacket !== IOError.END)
+        }
+        else if (avpacket === IOError.END) {
+          this.decoder?.flush()
+        }
+        else {
+          logger.debug(`SubtitleRender pull avpacket error, ret: ${avpacket}`)
+        }
         this.ended = true
       }
     }
@@ -508,8 +543,10 @@ export default class SubtitleRender {
               offset = Number(new DataView(bytes.buffer, bytes.byteOffset, 8).getBigInt64(0))
             }
           }
-          this.bitmaps.append(avpacket.pts, avpacket.duration, mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)),
-            buffered && avpacket.pts <= this.options.getCurrentTime() - this.delay, offset)
+          this.bitmaps.append(
+            avpacket.pts, avpacket.duration, mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)),
+            buffered && avpacket.pts <= this.options.getCurrentTime() - this.delay, offset
+          )
         }
       }
       else {
@@ -552,7 +589,9 @@ export default class SubtitleRender {
   }
 
   public start() {
-    if (!this.enabled) return
+    if (!this.enabled) {
+      return
+    }
     this.active = true
     this.bitmapActive = this.bitmap
     this.ended = false
@@ -591,7 +630,9 @@ export default class SubtitleRender {
     this.bitmaps.reset()
     // A seek must not reuse windows, palette entries or partial RLE data
     // from a later epoch. The demuxer will replay the acquisition point.
-    if (this.render instanceof BitmapRender) this.createDecoder()
+    if (this.render instanceof BitmapRender) {
+      this.createDecoder()
+    }
     this.queue.length = 0
     this.render.clearAll()
     this.assDialogues.reset()
@@ -600,47 +641,69 @@ export default class SubtitleRender {
   }
 
   public readAssDialogues(generation: number, count: number) {
-    if (!(this.render instanceof BitmapRender) && this.active && !this.ended && this.queue.length < 6) this.pull()
+    if (!(this.render instanceof BitmapRender) && this.active && !this.ended && this.queue.length < 6) {
+      this.pull()
+    }
     return this.assDialogues.read(generation, count)
   }
 
   public readBitmapSubtitles(generation: number) {
-    if (this.options.documentFormat) return null
+    if (this.options.documentFormat) {
+      return null
+    }
     return this.readDelegatedSubtitles(generation)
   }
 
   public readDocumentSubtitles(generation: number) {
-    if (!this.options.documentFormat) return null
+    if (!this.options.documentFormat) {
+      return null
+    }
     return this.readDelegatedSubtitles(generation)
   }
 
   private readDelegatedSubtitles(generation: number) {
-    if (!this.bitmap || !this.loop) return null
+    if (!this.bitmap || !this.loop) {
+      return null
+    }
     // Pausing stops the drawing loop, but a newly selected or sought cue
     // still has to reach the host even when the picture is stationary.
-    if (this.bitmapActive && this.bitmaps.canPull()) this.pull()
+    if (this.bitmapActive && this.bitmaps.canPull()) {
+      this.pull()
+    }
     return this.bitmaps.read(generation)
   }
 
   public readTextSubtitles(mediaTimeMs: number, lookaheadMs: number, historyMs = 0) {
     const position = mediaTimeMs - Number(this.delay)
     if (this.textTrack && this.active && !this.ended && (this.queue.length < 6
-      || this.queue.length < 256 && Number(this.queue[this.queue.length - 1].Start) < position + lookaheadMs)) this.pull()
+      || this.queue.length < 256 && Number(this.queue[this.queue.length - 1].Start) < position + lookaheadMs)) {
+      this.pull()
+    }
     return this.textCues.read(position, lookaheadMs, historyMs)
   }
 
   public delegateText(enabled: boolean) {
-    if (this.render instanceof BitmapRender || this.delegatedText === enabled) return
+    if (this.render instanceof BitmapRender || this.delegatedText === enabled) {
+      return
+    }
     this.delegatedText = enabled
     this.visibleText = undefined
-    if (enabled) this.render.clearAll()
-    else this.renderText(this.options.getCurrentTime() - this.delay)
+    if (enabled) {
+      this.render.clearAll()
+    }
+    else {
+      this.renderText(this.options.getCurrentTime() - this.delay)
+    }
   }
 
   public delegateAss(enabled: boolean) {
-    if (this.render instanceof BitmapRender) return
+    if (this.render instanceof BitmapRender) {
+      return
+    }
     this.delegatedAss = enabled
-    if (enabled) this.render.clearAll()
+    if (enabled) {
+      this.render.clearAll()
+    }
   }
 
   public reopenDecoder(codecpar: pointer<AVCodecParameters>) {
@@ -666,7 +729,7 @@ export default class SubtitleRender {
   public destroy() {
     this.loop.destroy()
     this.loop = null
-    this.leftPorts.forEach(port => port.destroy())
+    this.leftPorts.forEach((port) => port.destroy())
     this.leftPorts.clear()
     this.demuxer2SubtitleRenderChannels.clear()
     this.queue.length = 0
@@ -680,8 +743,12 @@ export default class SubtitleRender {
     this.delay = d
     if (this.active) {
       const currentTime = this.options.getCurrentTime() - this.delay
-      if (this.render instanceof BitmapRender) this.render.clear(currentTime)
-      else this.renderText(currentTime)
+      if (this.render instanceof BitmapRender) {
+        this.render.clear(currentTime)
+      }
+      else {
+        this.renderText(currentTime)
+      }
     }
   }
 

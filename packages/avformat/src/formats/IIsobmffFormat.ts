@@ -449,13 +449,19 @@ export default class IIsobmffFormat extends IFormat {
       const offset = BigInt(segment?.offsetMs ?? 0)
       if (offset && stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
         const shift = avRescaleQ(offset, AV_MILLI_TIME_BASE_Q, stream.timeBase)
-        if (avpacket.pts !== NOPTS_VALUE_BIGINT) avpacket.pts += shift
-        if (avpacket.dts !== NOPTS_VALUE_BIGINT) avpacket.dts += shift
+        if (avpacket.pts !== NOPTS_VALUE_BIGINT) {
+          avpacket.pts += shift
+        }
+        if (avpacket.dts !== NOPTS_VALUE_BIGINT) {
+          avpacket.dts += shift
+        }
       }
       if (!encryption && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_WEBVTT) {
         const cues = mp4Cues(getAVPacketData(avpacket))
         if (offset) {
-          for (const cue of cues) cue.text = text.encode(mapInlineTimes(text.decode(cue.text), offset))
+          for (const cue of cues) {
+            cue.text = text.encode(mapInlineTimes(text.decode(cue.text), offset))
+          }
         }
         for (let i = 1; i < cues.length; i++) {
           const simultaneous = createAVPacket()
@@ -476,11 +482,15 @@ export default class IIsobmffFormat extends IFormat {
         for (let i = 0; i < cues.length; i++) {
           const cue = cues[i]
           const packet = i ? createAVPacket() : avpacket
-          if (i) copyAVPacketProps(packet, avpacket)
+          if (i) {
+            copyAVPacketProps(packet, avpacket)
+          }
           packet.dts = packet.pts = avRescaleQ(cue.pts + offset, AV_MILLI_TIME_BASE_Q, stream.timeBase)
           packet.duration = avRescaleQ(cue.duration, AV_MILLI_TIME_BASE_Q, stream.timeBase)
           writePayload(packet, { text: text.encode(cue.context) })
-          if (i) formatContext.interval.packetBuffer.push(packet)
+          if (i) {
+            formatContext.interval.packetBuffer.push(packet)
+          }
         }
       }
 
@@ -565,7 +575,7 @@ export default class IIsobmffFormat extends IFormat {
 
   private sampleIndex(context: IsobmffStreamContext, pts: int64, subtitle: boolean) {
     const samples = context.samplesIndex
-    const next = array.binarySearch(samples, sample => sample.pts > pts ? -1 : sample.pts === pts ? 0 : 1)
+    const next = array.binarySearch(samples, (sample) => sample.pts > pts ? -1 : sample.pts === pts ? 0 : 1)
     if (subtitle && (next < 0 || samples[next].pts !== pts)) {
       // Unlike an audio/video preroll, an active timed-text sample may be many
       // GOPs behind the seek point. Its presentation interval is half open.
@@ -580,25 +590,35 @@ export default class IIsobmffFormat extends IFormat {
   // A delay edit or a second track enabled after seeking may need a sample
   // preceding the current demux history. Read only missing indexed documents
   // on the paused reader, without moving any video or audio sample cursor.
-  public async readSubtitleWindow(formatContext: AVIFormatContext, index: number, fromMs: bigint, untilMs: bigint,
-    seen: Set<string>) {
+  public async readSubtitleWindow(
+    formatContext: AVIFormatContext, index: number, fromMs: bigint, untilMs: bigint,
+    seen: Set<string>
+  ) {
     const packets: AVPacketSerialize[] = []
     const io = formatContext.ioReader
     const stream = formatContext.streams[index]
     const context = stream.privData as IsobmffStreamContext
     if (this.context.fragment || !context.samplesIndex?.length || !(io.flags & IOFlags.SEEKABLE)
-      || (io.flags & (IOFlags.SLICE | IOFlags.ABORT))) return packets
+      || (io.flags & (IOFlags.SLICE | IOFlags.ABORT))) {
+      return packets
+    }
     const start = avRescaleQ(fromMs, AV_MILLI_TIME_BASE_Q, stream.timeBase)
     const end = avRescaleQ(untilMs, AV_MILLI_TIME_BASE_Q, stream.timeBase)
     const first = this.sampleIndex(context, start, true)
-    if (first < 0) return packets
+    if (first < 0) {
+      return packets
+    }
     const resume = io.getPos()
     let remaining = 16 * 1024 * 1024
     try {
       for (let i = first; i < context.currentSample && i - first < 8192; i++) {
         const sample = context.samplesIndex[i]
-        if (sample.pts >= end || sample.size > remaining) break
-        if (sample.size <= 0 || context.samplesEncryption[i] || seen.has(sample.pos + '/' + sample.pts)) continue
+        if (sample.pts >= end || sample.size > remaining) {
+          break
+        }
+        if (sample.size <= 0 || context.samplesEncryption[i] || seen.has(sample.pos + '/' + sample.pts)) {
+          continue
+        }
         remaining -= sample.size
         await io.seek(sample.pos)
         const data = await io.readBuffer(sample.size)
@@ -609,7 +629,9 @@ export default class IIsobmffFormat extends IFormat {
       }
     }
     finally {
-      if (io.getPos() !== resume) await io.seek(resume, false, false)
+      if (io.getPos() !== resume) {
+        await io.seek(resume, false, false)
+      }
     }
     return packets
   }
@@ -707,7 +729,9 @@ export default class IIsobmffFormat extends IFormat {
             // Use the requested picture clock for the delay. The video itself
             // still starts decoding at the preceding random access point.
             const target = avRescaleQ(pts, stream.timeBase, st.timeBase) - avRescaleQ(BigInt(delay), AV_MILLI_TIME_BASE_Q, st.timeBase)
-            if (target < timestamp) timestamp = target
+            if (target < timestamp) {
+              timestamp = target
+            }
           }
           let index = this.sampleIndex(stContext, timestamp, subtitle)
 

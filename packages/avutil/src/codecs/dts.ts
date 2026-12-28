@@ -56,12 +56,16 @@ export interface DTSHeaderInfo {
 }
 
 export function parseHeader(buf: Uint8ArrayInterface) {
-  if (buf.length < 10) return -1
+  if (buf.length < 10) {
+    return -1
+  }
 
   // The core header occupies 75 bits. Normalize only its five words and
   // leave the packet payload in the encoder's original byte order.
   const syncWord = ((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]) >>> 0
-  if (syncWord !== 0x7ffe8001 && syncWord !== 0xfe7f0180) return -1
+  if (syncWord !== 0x7ffe8001 && syncWord !== 0xfe7f0180) {
+    return -1
+  }
   const bitReader = new BitReader(6)
   if (syncWord === 0xfe7f0180) {
     bitReader.appendBuffer(new Uint8Array([buf[5], buf[4], buf[7], buf[6], buf[9], buf[8]]))
@@ -99,6 +103,8 @@ export function parseHeader(buf: Uint8ArrayInterface) {
   info.sampleRate = DTSSampleRateTab[info.sampleRateIndex]
   info.bitrate = DTSBitrateTab[info.bitrateIndex]
 
-  if (!info.sampleRate || !info.channels || info.frameSize < 96) return -1
+  if (!info.sampleRate || !info.channels || info.frameSize < 96) {
+    return -1
+  }
   return info
 }

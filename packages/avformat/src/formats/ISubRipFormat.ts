@@ -209,7 +209,7 @@ export default class IWebVttFormat extends IFormat {
     if (flags & AVSeekFlags.BYTE) {
       return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)
     }
-    this.index = firstUnexpiredCue(this.queue, timestamp, cue => cue.endTs)
+    this.index = firstUnexpiredCue(this.queue, timestamp, (cue) => cue.endTs)
     return 0n
   }
 

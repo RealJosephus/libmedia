@@ -34,15 +34,21 @@ export default class RenderedAudioClock {
     if (previous && previous.contextTime + previous.duration > span.contextTime) {
       previous.duration = Math.max(0, span.contextTime - previous.contextTime)
     }
-    if (span.duration > 0) this.spans.push(span)
+    if (span.duration > 0) {
+      this.spans.push(span)
+    }
   }
 
   at(contextTime: number, performanceTime: number) {
     for (let i = this.spans.length - 1; i >= 0; i--) {
       const span = this.spans[i]
       const elapsed = contextTime - span.contextTime
-      if (elapsed < 0) continue
-      if (elapsed >= span.duration) return null
+      if (elapsed < 0) {
+        continue
+      }
+      if (elapsed >= span.duration) {
+        return null
+      }
       return { mediaTime: span.mediaTime + elapsed, performanceTime }
     }
     return null

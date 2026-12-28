@@ -12,10 +12,14 @@ export default class PrefetchBudget {
   }
 
   shouldWait(now: number, requested: boolean, readHeap: () => number | undefined, readPackets: () => number) {
-    if (requested) return false
+    if (requested) {
+      return false
+    }
     if (now >= this.nextSample) {
       const used = readHeap()
-      if (used !== undefined) this.heapPressure = used >= this.maximum * (this.heapPressure ? 0.65 : 0.8)
+      if (used !== undefined) {
+        this.heapPressure = used >= this.maximum * (this.heapPressure ? 0.65 : 0.8)
+      }
       this.packetPressure = readPackets() >= this.packetLimit * (this.packetPressure ? 0.5 : 1)
       this.nextSample = now + 100
     }

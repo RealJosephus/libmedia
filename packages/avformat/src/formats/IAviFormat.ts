@@ -452,13 +452,17 @@ export default class IAviFormat extends IFormat {
                 ) {
                   stream.codecpar.codecType = AVMediaType.AVMEDIA_TYPE_SUBTITLE
                   stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_XSUB
-                  if (stream.codecpar.width <= 0) stream.codecpar.width = this.context.header.dwWidth
+                  if (stream.codecpar.width <= 0) {
+                    stream.codecpar.width = this.context.header.dwWidth
+                  }
                   stream.codecpar.height = Math.abs(stream.codecpar.height) || this.context.header.dwHeight
                   stream.timeBase.num = 1
                   stream.timeBase.den = 1000
                   // dwLength is a sample count, not subtitle milliseconds.
                   stream.duration = NOPTS_VALUE_BIGINT
-                  if (size > 40) await formatContext.ioReader.skip(size - 40 + (size & 1))
+                  if (size > 40) {
+                    await formatContext.ioReader.skip(size - 40 + (size & 1))
+                  }
                   break
                 }
                 if (size > 10 * 4 && size < (1 << 30) && size < this.context.fileSize) {
@@ -593,12 +597,16 @@ export default class IAviFormat extends IFormat {
               break
             }
             const name = (await formatContext.ioReader.readString(size)).split('\0')[0].trim()
-            if (size & 1) await formatContext.ioReader.skip(1)
+            if (size & 1) {
+              await formatContext.ioReader.skip(1)
+            }
             const language = /^Subtitle\s*-\s*([a-z]{2,3})(?:-|;|$)/i.exec(name)
             if (language && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB) {
               stream.metadata[AVStreamMetadataKey.LANGUAGE] = language[1].toLowerCase()
             }
-            else if (name) stream.metadata[AVStreamMetadataKey.TITLE] = name
+            else if (name) {
+              stream.metadata[AVStreamMetadataKey.TITLE] = name
+            }
             break
           }
           case 'strd': {
@@ -955,7 +963,9 @@ export default class IAviFormat extends IFormat {
     // RIFF may advertise a longer movie than the bytes available to this reader.
     const end = this.context.ioFileSize > 0n ? this.context.ioFileSize : this.context.fileSize
     let next = this.context.moviEnd
-    if (next < 0n || next + 8n > end) return
+    if (next < 0n || next + 8n > end) {
+      return
+    }
 
     const io = formatContext.ioReader
     const pos = io.getPos()
@@ -1012,7 +1022,9 @@ export default class IAviFormat extends IFormat {
         return true
       }
 
-      if (context.sampleEnd) return
+      if (context.sampleEnd) {
+        return
+      }
       const next = context.samples[context.currentSample]
       const ticks = next.dts / BigInt(Math.max(context.dwSampleSize, 1))
       const time = avRescaleQ(ticks, s.timeBase, AV_TIME_BASE_Q)
@@ -1089,17 +1101,27 @@ export default class IAviFormat extends IFormat {
   public async readSubtitleWindow(formatContext: AVIFormatContext, index: number, fromMs: bigint) {
     const packets: AVPacketSerialize[] = []
     const stream = formatContext.streams[index]
-    if (this.subtitleResume < 0n || stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_XSUB) return packets
+    if (this.subtitleResume < 0n || stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_XSUB) {
+      return packets
+    }
     const samples = (stream.privData as AVIStreamContext).samples
-    if (!samples?.length) return packets
+    if (!samples?.length) {
+      return packets
+    }
     const io = formatContext.ioReader
     const resume = io.getPos()
     const timing = async (sample: AVISample) => {
-      if (this.subtitleTimings.has(sample)) return this.subtitleTimings.get(sample)
+      if (this.subtitleTimings.has(sample)) {
+        return this.subtitleTimings.get(sample)
+      }
       if (sample.size < 53 || sample.size > 4 * 1024 * 1024 || sample.pos < this.context.moviList
-        || sample.pos + 8n + BigInt(sample.size) > this.context.fileSize) return null
+        || sample.pos + 8n + BigInt(sample.size) > this.context.fileSize) {
+        return null
+      }
       await io.seek(sample.pos)
-      if (this.getStreamIndex(await io.readString(4)) !== index || await io.readUint32() !== sample.size) return null
+      if (this.getStreamIndex(await io.readString(4)) !== index || await io.readUint32() !== sample.size) {
+        return null
+      }
       const result = xsubTimes(await io.readBuffer(27))
       this.subtitleTimings.set(sample, result)
       return result
@@ -1110,8 +1132,12 @@ export default class IAviFormat extends IFormat {
       for (let at = start; at < end && packets.length < 8192; at++) {
         const sample = samples[at]
         const cue = await timing(sample)
-        if (!cue || cue.start + cue.duration <= fromMs) continue
-        if (sample.size > remaining) break
+        if (!cue || cue.start + cue.duration <= fromMs) {
+          continue
+        }
+        if (sample.size > remaining) {
+          break
+        }
         remaining -= sample.size
         await io.seek(sample.pos + 8n)
         const data = await io.readBuffer(sample.size)
@@ -1122,7 +1148,9 @@ export default class IAviFormat extends IFormat {
       }
     }
     catch (error) {
-      if (io.flags & IOFlags.ABORT) throw error
+      if (io.flags & IOFlags.ABORT) {
+        throw error
+      }
       logger.warn('Ignoring unreadable XSUB index entry')
     }
     finally {
@@ -1419,7 +1447,7 @@ export default class IAviFormat extends IFormat {
     if (flags & AVSeekFlags.BYTE) {
       this.context.currentIndex = -1
       this.context.remaining = this.context.packetSize = 0
-      formatContext.streams.forEach(st => (st.privData as AVIStreamContext).filter?.reset())
+      formatContext.streams.forEach((st) => (st.privData as AVIStreamContext).filter?.reset())
       await formatContext.ioReader.seek(timestamp)
       if (!(flags & AVSeekFlags.ANY)) {
         await this.syncChunk(formatContext)
@@ -1446,8 +1474,10 @@ export default class IAviFormat extends IFormat {
       return static_cast<int64>(errorType.OPERATE_NOT_SUPPORT)
     }
 
-    const index = sampleIndex(streamContext.samples, timestamp, streamContext.dwSampleSize,
-      stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO)
+    const index = sampleIndex(
+      streamContext.samples, timestamp, streamContext.dwSampleSize,
+      stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO
+    )
     const sample = streamContext.samples[index]
     let pos = sample.pos
     const keyTime = sample.dts / BigInt(Math.max(streamContext.dwSampleSize, 1))
@@ -1457,9 +1487,13 @@ export default class IAviFormat extends IFormat {
     // counters, so they cannot choose or pull back the file position.
     for (const track of formatContext.streams) {
       const context = track.privData as AVIStreamContext
-      if (track === stream || !context.samples?.length || track.codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB) continue
-      context.currentSample = sampleIndex(context.samples, avRescaleQ(keyTime, stream.timeBase, track.timeBase),
-        context.dwSampleSize, track.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO)
+      if (track === stream || !context.samples?.length || track.codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB) {
+        continue
+      }
+      context.currentSample = sampleIndex(
+        context.samples, avRescaleQ(keyTime, stream.timeBase, track.timeBase),
+        context.dwSampleSize, track.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO
+      )
       pos = bigint.min(pos, context.samples[context.currentSample].pos)
     }
 
@@ -1470,10 +1504,12 @@ export default class IAviFormat extends IFormat {
     for (const track of formatContext.streams) {
       const context = track.privData as AVIStreamContext
       context.filter?.reset()
-      if (!context.samples?.length) continue
+      if (!context.samples?.length) {
+        continue
+      }
       if (track.codecpar.codecId === AVCodecID.AV_CODEC_ID_XSUB) {
         if (this.context.nonInterleaved) {
-          const next = context.samples.findIndex(sample => sample.pos >= pos)
+          const next = context.samples.findIndex((sample) => sample.pos >= pos)
           context.currentSample = next < 0 ? context.samples.length : next
           context.sampleEnd = next < 0
         }

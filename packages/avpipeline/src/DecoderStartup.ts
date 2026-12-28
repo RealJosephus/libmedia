@@ -13,13 +13,19 @@ export class DecoderStartup<T> {
     this.timeout = timeout
   }
 
-  get full() { return this.packets.length >= 32 || this.bytes >= 8 * 1024 * 1024 }
+  get full() {
+    return this.packets.length >= 32 || this.bytes >= 8 * 1024 * 1024
+  }
 
   hold(packet: T, bytes: number) {
     this.packets.push(packet)
     this.bytes += bytes
-    if (this.settled) return
-    this.settled = new Promise(resolve => { this.notify = resolve })
+    if (this.settled) {
+      return
+    }
+    this.settled = new Promise((resolve) => {
+      this.notify = resolve
+    })
     this.timer = setTimeout(this.timeout, 1500)
   }
 
@@ -34,5 +40,9 @@ export class DecoderStartup<T> {
     return packets
   }
 
-  clear() { for (const packet of this.take()) this.release(packet) }
+  clear() {
+    for (const packet of this.take()) {
+      this.release(packet)
+    }
+  }
 }

@@ -145,18 +145,26 @@ export default class IMatroskaFormat extends IFormat {
     const track = stream.privData as TrackEntry
     if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO || !track?.number
       || track.encodings || track.codecDelay || (track.timeScale && track.timeScale !== 1)
-      || !Number.isSafeInteger(fileSize) || fileSize <= 0 || !this.context.cues?.entry?.length) return
+      || !Number.isSafeInteger(fileSize) || fileSize <= 0 || !this.context.cues?.entry?.length) {
+      return
+    }
     const timestampScaleNs = this.context.info?.timestampScale || 1000000
     const cues = []
     for (const point of this.context.cues.entry) {
-      const position = point.pos?.find(p => p.track === track.number)
-      if (position?.pos == null) continue
+      const position = point.pos?.find((p) => p.track === track.number)
+      if (position?.pos == null) {
+        continue
+      }
       const clusterOffset = Number(this.context.segmentStart + position.pos)
-      if (!Number.isSafeInteger(clusterOffset) || clusterOffset < 0 || clusterOffset >= fileSize) continue
+      if (!Number.isSafeInteger(clusterOffset) || clusterOffset < 0 || clusterOffset >= fileSize) {
+        continue
+      }
       cues.push({ trackNumber: track.number, clusterOffset, timeSeconds: Number(point.time || 0n) * timestampScaleNs / 1e9,
         relativePosition: position.relative == null ? undefined : Number(position.relative) })
     }
-    if (!cues.length || stream.codecpar.extradataSize > 512 * 1024) return
+    if (!cues.length || stream.codecpar.extradataSize > 512 * 1024) {
+      return
+    }
     const description = stream.codecpar.extradata && !(stream.codecpar.flags & AVCodecParameterFlags.AV_CODECPAR_FLAG_H26X_ANNEXB)
       ? mapUint8Array(stream.codecpar.extradata, reinterpret_cast<size>(stream.codecpar.extradataSize)).slice() : undefined
     return { fileSize, trackNumber: track.number, timestampScaleNs,
@@ -759,7 +767,9 @@ export default class IMatroskaFormat extends IFormat {
     }
 
     for (const track of this.context.tracks?.entry ?? []) {
-      if (!track.encodings) continue
+      if (!track.encodings) {
+        continue
+      }
       const subtitle = track.type === MATROSKATrackType.SUBTITLE
       const entries = contentEncodings(track.encodings.entry ?? [])
       const data = track.codecPrivate?.data
@@ -782,7 +792,7 @@ export default class IMatroskaFormat extends IFormat {
         track.codecPrivate.data = decoded
         track.codecPrivate.size = BigInt(decoded.length)
       }
-      track.encodings.entry = entries.filter(entry => (entry.scope ?? 1) & 1)
+      track.encodings.entry = entries.filter((entry) => (entry.scope ?? 1) & 1)
       track.needDecompression = !!track.encodings.entry.length
     }
 
@@ -890,7 +900,9 @@ export default class IMatroskaFormat extends IFormat {
     const now = this.blockReader.getPos()
 
     const trackNumber = static_cast<uint32>(await readVInt64(this.blockReader, 8))
-    if (cue && cue.track !== trackNumber) return errorType.EAGAIN
+    if (cue && cue.track !== trackNumber) {
+      return errorType.EAGAIN
+    }
 
     const stream = findStreamByTrackNumber(formatContext.streams, trackNumber)
 
@@ -1022,12 +1034,14 @@ export default class IMatroskaFormat extends IFormat {
         offset += size
         return opus.getBufferSamples(payload)
       })
-      if (opusLengths.some(length => !length || length > 5760)) {
+      if (opusLengths.some((length) => !length || length > 5760)) {
         this.clearBlock(cluster)
         return errorType.DATA_INVALID
       }
-      pts = opusBlockStart(blockTime, BigInt(this.context.info.timestampScale), track.codecDelay ?? 0n,
-        this.nextOpusSample.get(stream.index))
+      pts = opusBlockStart(
+        blockTime, BigInt(this.context.info.timestampScale), track.codecDelay ?? 0n,
+        this.nextOpusSample.get(stream.index)
+      )
       discard = opusDiscard(opusLengths, cluster.blockGroup?.discardPadding ?? 0n)
     }
 
@@ -1065,7 +1079,9 @@ export default class IMatroskaFormat extends IFormat {
       if (isKey && i === 0 && track.type === MATROSKATrackType.VIDEO
         && !this.context.cues?.entry?.length && (formatContext.ioReader.flags & IOFlags.SEEKABLE)) {
         let keys = this.videoKeyClusters.get(stream.index)
-        if (!keys) this.videoKeyClusters.set(stream.index, keys = new Map())
+        if (!keys) {
+          this.videoKeyClusters.set(stream.index, keys = new Map())
+        }
         keys.set(blockTime * static_cast<int64>(this.context.info.timestampScale) / 1000n, cluster.pos)
       }
 
@@ -1074,7 +1090,9 @@ export default class IMatroskaFormat extends IFormat {
         const key = stream.index + '/' + (Number(blockTime) * this.context.info.timestampScale / 1e9)
         this.previewPackets ??= new Map()
         this.previewPackets.delete(key)
-        if (this.previewPackets.size >= 16) this.previewPackets.delete(this.previewPackets.keys().next().value)
+        if (this.previewPackets.size >= 16) {
+          this.previewPackets.delete(this.previewPackets.keys().next().value)
+        }
         this.previewPackets.set(key, getAVPacketData(avpacket).slice())
       }
 
@@ -1108,12 +1126,16 @@ export default class IMatroskaFormat extends IFormat {
       if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_WEBVTT) {
         if (track.codecId.startsWith('D_WEBVTT/')) {
           const payload = webmCue(getAVPacketData(avpacket))
-          if (payload) writePayload(avpacket, payload)
+          if (payload) {
+            writePayload(avpacket, payload)
+          }
         }
         else if (track.codecId === 'S_TEXT/WEBVTT') {
           const content = text.decode(getAVPacketData(avpacket))
           const mapped = mapInlineTimes(content, avRescaleQ(pts, stream.timeBase, AV_MILLI_TIME_BASE_Q))
-          if (content !== mapped) writePayload(avpacket, { text: text.encode(mapped) })
+          if (content !== mapped) {
+            writePayload(avpacket, { text: text.encode(mapped) })
+          }
         }
       }
       if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_SSA
@@ -1131,7 +1153,9 @@ export default class IMatroskaFormat extends IFormat {
       }
       pts += avpacket.duration === NOPTS_VALUE_BIGINT ? 0n : avpacket.duration
     }
-    if (opusLengths) this.nextOpusSample.set(stream.index, pts)
+    if (opusLengths) {
+      this.nextOpusSample.set(stream.index, pts)
+    }
 
     this.clearBlock(cluster)
 
@@ -1164,7 +1188,7 @@ export default class IMatroskaFormat extends IFormat {
 
   public hasIndexedSubtitle(formatContext: AVIFormatContext, index: number) {
     const track = formatContext.streams[index].privData as TrackEntry
-    return this.seekSubtitles.some(cue => cue.track === track.number)
+    return this.seekSubtitles.some((cue) => cue.track === track.number)
   }
 
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
@@ -1174,7 +1198,9 @@ export default class IMatroskaFormat extends IFormat {
       const cue = this.seekSubtitles[0]
       try {
         const cluster = this.preparedSubtitles.get(cue) || await this.readIndexedSubtitle(formatContext, cue)
-        if (cluster && await this.parseSubtitleBlock(formatContext, avpacket, cluster, cue)) return 0
+        if (cluster && await this.parseSubtitleBlock(formatContext, avpacket, cluster, cue)) {
+          return 0
+        }
       }
       finally {
         this.preparedSubtitles.delete(cue)
@@ -1277,8 +1303,10 @@ export default class IMatroskaFormat extends IFormat {
     }
     catch (error) {
       unrefAVPacket(packet)
-      formatContext.interval.packetBuffer.splice(previous).forEach(item => destroyAVPacket(item))
-      if (formatContext.ioReader.flags & IOFlags.ABORT) throw error
+      formatContext.interval.packetBuffer.splice(previous).forEach((item) => destroyAVPacket(item))
+      if (formatContext.ioReader.flags & IOFlags.ABORT) {
+        throw error
+      }
       logger.warn('Ignoring malformed indexed subtitle block')
       return false
     }
@@ -1288,27 +1316,39 @@ export default class IMatroskaFormat extends IFormat {
     const io = formatContext.ioReader, resume = io.getPos()
     try {
       await io.seek(this.context.segmentStart + cue.cluster)
-      if (await readEbmlId(formatContext, this.context.header.maxIdLength) !== EBMLId.CLUSTER) return null
+      if (await readEbmlId(formatContext, this.context.header.maxIdLength) !== EBMLId.CLUSTER) {
+        return null
+      }
       const size = await readVInt64(io, 8)
       const start = io.getPos()
-      if (cue.relative < 0n || cue.relative >= size) return null
+      if (cue.relative < 0n || cue.relative >= size) {
+        return null
+      }
       await io.seek(start + cue.relative)
       const id = await readEbmlId(formatContext, this.context.header.maxIdLength)
       const length = await readVInt64(io, 8)
-      if (length <= 0n || length > 4n * 1024n * 1024n || io.getPos() + length > start + size) return null
+      if (length <= 0n || length > 4n * 1024n * 1024n || io.getPos() + length > start + size) {
+        return null
+      }
       const cluster: Cluster = { timeCode: 0n, pos: start, block: { pos: -1n, size: -1n }, blockGroup: { block: null } }
       if (id === EBMLId.BLOCK_GROUP) {
         await parseEbmlSyntax(formatContext, length, EbmlSyntaxBlockGroup, cluster.blockGroup)
-        if (!cluster.blockGroup.block?.data) return null
+        if (!cluster.blockGroup.block?.data) {
+          return null
+        }
       }
       else if (id === EBMLId.SIMPLE_BLOCK) {
         cluster.block = { pos: io.getPos(), size: length, data: await io.readBuffer(static_cast<int32>(length)) }
       }
-      else return null
+      else {
+        return null
+      }
       return cluster
     }
     catch (error) {
-      if (io.flags & IOFlags.ABORT) throw error
+      if (io.flags & IOFlags.ABORT) {
+        throw error
+      }
       logger.warn('ignoring an unreadable subtitle cue position')
       return null
     }
@@ -1326,35 +1366,52 @@ export default class IMatroskaFormat extends IFormat {
     const restored: IndexedSubtitle[] = []
     let remaining = 16 * 1024 * 1024
     for (const [number, history] of plan.history) {
-      const track = this.context.tracks.entry.find(item => item.number === number)
+      const track = this.context.tracks.entry.find((item) => item.number === number)
       const packets: IndexedSubtitle[] = []
       for (let i = history.length - 1; i >= 0 && remaining > 0; i--) {
         const cue = history[i]
-        if (cue.cluster >= plan.cluster) continue
+        if (cue.cluster >= plan.cluster) {
+          continue
+        }
         const cluster = await this.readIndexedSubtitle(formatContext, cue)
-        if (!cluster) continue
+        if (!cluster) {
+          continue
+        }
         const data = cluster.block?.data || cluster.blockGroup.block?.data
-        if (!data?.length || data.length > remaining) break
+        if (!data?.length || data.length > remaining) {
+          break
+        }
         remaining -= data.length
         this.preparedSubtitles.set(cue, cluster)
         packets.push(cue)
         const width = Math.clz32(data[0]) - 23
-        if (width < 1 || width > 8) break
-        if (data[width + 2] & 6) continue // A laced block has additional frame headers.
+        if (width < 1 || width > 8) {
+          break
+        }
+        // A laced block has additional frame headers.
+        if (data[width + 2] & 6) {
+          continue
+        }
         const payload = data.subarray(width + 3)
         const frame = track.needDecompression ? await decodeContentData(payload, track.encodings.entry, 1) : payload
-        if (!frame) continue
+        if (!frame) {
+          continue
+        }
         if (track.codecId === 'S_HDMV/PGS') {
-          if (frame[0] === 0x16 && frame[10] & 0xc0) break
+          if (frame[0] === 0x16 && frame[10] & 0xc0) {
+            break
+          }
         }
         else {
           const pos = frame[0] === 0x20 ? 2 : 0
-          if (frame[pos] === 0x0f && frame[pos + 1] === 0x10 && frame[pos + 7] & 0x0c) break
+          if (frame[pos] === 0x0f && frame[pos + 1] === 0x10 && frame[pos + 7] & 0x0c) {
+            break
+          }
         }
       }
       restored.push(...packets.reverse())
     }
-    const missing = plan.blocks.filter(block => !restored.some(previous => previous.cluster === block.cluster
+    const missing = plan.blocks.filter((block) => !restored.some((previous) => previous.cluster === block.cluster
       && previous.relative === block.relative && previous.track === block.track))
     return restored.concat(missing)
   }
@@ -1366,24 +1423,32 @@ export default class IMatroskaFormat extends IFormat {
     const packets: AVPacketSerialize[] = []
     const stream = formatContext.streams[index]
     const cues = this.context.cues?.entry
-    if (this.subtitleResume < 0n || !cues?.length || stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return packets
+    if (this.subtitleResume < 0n || !cues?.length || stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+      return packets
+    }
     const track = stream.privData as TrackEntry
     const id = track.number
     const stateful = track.codecId === 'S_HDMV/PGS' || track.codecId === 'S_DVBSUB'
     const scale = BigInt(this.context.info.timestampScale)
     const target = toMs * 1000000n / scale
     const offset = (toMs - fromMs) * 1000000n / scale
-    const plan = subtitlesAtSeek(cues, new Set([id]), target, this.subtitleResume,
+    const plan = subtitlesAtSeek(
+      cues, new Set([id]), target, this.subtitleResume,
       new Set(stateful || track.codecId === 'S_VOBSUB' ? [id] : []),
-      new Map([[id, offset]]), new Set(stateful ? [id] : []), this.seekSubtitles)
+      new Map([[id, offset]]), new Set(stateful ? [id] : []), this.seekSubtitles
+    )
     const blocks = await this.restoreSubtitleHistory(formatContext, plan)
     const maxPts = this.context.maxPts
     let bytes = 0
     try {
       for (const cue of blocks) {
-        if (bytes >= 16 * 1024 * 1024 || packets.length >= 8192) break
+        if (bytes >= 16 * 1024 * 1024 || packets.length >= 8192) {
+          break
+        }
         const cluster = this.preparedSubtitles.get(cue) || await this.readIndexedSubtitle(formatContext, cue)
-        if (!cluster) continue
+        if (!cluster) {
+          continue
+        }
         const packet = createAVPacket()
         const previous = formatContext.interval.packetBuffer.length
         try {
@@ -1399,13 +1464,13 @@ export default class IMatroskaFormat extends IFormat {
         }
         finally {
           destroyAVPacket(packet)
-          formatContext.interval.packetBuffer.splice(previous).forEach(item => destroyAVPacket(item))
+          formatContext.interval.packetBuffer.splice(previous).forEach((item) => destroyAVPacket(item))
         }
       }
     }
     finally {
       this.context.maxPts = maxPts
-      blocks.forEach(cue => this.preparedSubtitles.delete(cue))
+      blocks.forEach((cue) => this.preparedSubtitles.delete(cue))
     }
     return packets
   }
@@ -1524,7 +1589,7 @@ export default class IMatroskaFormat extends IFormat {
       // the same file must not decode from the last cluster it happened to
       // visit (possibly minutes away) when seeking an unindexed audio track.
       const videoTrack = track.type === MATROSKATrackType.AUDIO
-        ? this.context.tracks?.entry.find(t => t.type === MATROSKATrackType.VIDEO)
+        ? this.context.tracks?.entry.find((t) => t.type === MATROSKATrackType.VIDEO)
         : undefined
       let videoCluster: int64 = NOPTS_VALUE_BIGINT
       for (const cue of this.context.cues.entry) {
@@ -1533,7 +1598,7 @@ export default class IMatroskaFormat extends IFormat {
           break
         }
         if (videoTrack && time <= pts) {
-          const cluster = cue.pos?.find(p => p.track === videoTrack.number)?.pos
+          const cluster = cue.pos?.find((p) => p.track === videoTrack.number)?.pos
           if (cluster !== undefined) {
             videoCluster = cluster + this.context.segmentStart
           }
@@ -1558,7 +1623,9 @@ export default class IMatroskaFormat extends IFormat {
     if (pos === NOPTS_VALUE_BIGINT && keys) {
       let best = NOPTS_VALUE_BIGINT
       for (const [time, offset] of keys) {
-        if (time > pts || time <= best) continue
+        if (time > pts || time <= best) {
+          continue
+        }
         best = time
         pos = offset
       }
@@ -1577,20 +1644,26 @@ export default class IMatroskaFormat extends IFormat {
     }
 
     if (pos !== NOPTS_VALUE_BIGINT) {
-      const tracks = this.context.tracks?.entry.filter(t => t.type === MATROSKATrackType.SUBTITLE)
+      const tracks = this.context.tracks?.entry.filter((t) => t.type === MATROSKATrackType.SUBTITLE)
       if (tracks?.length && this.context.cues?.entry.length) {
         const target = pts * 1000n / static_cast<int64>(this.context.info.timestampScale)
-        const bitmaps = tracks.filter(t => t.codecId === 'S_HDMV/PGS' || t.codecId === 'S_VOBSUB' || t.codecId === 'S_DVBSUB')
+        const bitmaps = tracks.filter((t) => t.codecId === 'S_HDMV/PGS' || t.codecId === 'S_VOBSUB' || t.codecId === 'S_DVBSUB')
         const delays = new Map<number, bigint>()
         for (const subtitle of formatContext.streams) {
-          if (subtitle.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) continue
+          if (subtitle.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+            continue
+          }
           const track = subtitle.privData as TrackEntry
-          if (this.subtitleDelays.has(subtitle.index)) delays.set(track.number, this.subtitleDelays.get(subtitle.index))
+          if (this.subtitleDelays.has(subtitle.index)) {
+            delays.set(track.number, this.subtitleDelays.get(subtitle.index))
+          }
         }
-        const dependent = bitmaps.filter(track => track.codecId !== 'S_VOBSUB'
+        const dependent = bitmaps.filter((track) => track.codecId !== 'S_VOBSUB'
           && delays.has(track.number))
-        const seek = subtitlesAtSeek(this.context.cues.entry, new Set(tracks.map(t => t.number)), target,
-          pos - this.context.segmentStart, new Set(bitmaps.map(t => t.number)), delays, new Set(dependent.map(t => t.number)))
+        const seek = subtitlesAtSeek(
+          this.context.cues.entry, new Set(tracks.map((t) => t.number)), target,
+          pos - this.context.segmentStart, new Set(bitmaps.map((t) => t.number)), delays, new Set(dependent.map((t) => t.number))
+        )
         this.seekSubtitles = await this.restoreSubtitleHistory(formatContext, seek)
         this.subtitleResume = seek.cluster
         pos = seek.cluster + this.context.segmentStart

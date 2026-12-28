@@ -79,7 +79,9 @@ export default class ITtmlFormat extends IFormat {
 
   private async readDocument(formatContext: AVIFormatContext) {
     const reader = formatContext.ioReader
-    if (!reader.remainingLength()) await reader.flush(1)
+    if (!reader.remainingLength()) {
+      await reader.flush(1)
+    }
     const segment = formatContext.subtitleSegmentAt?.(reader.getPos())
     if (formatContext.preserveSubtitleDocuments) {
       const raw = await readSubtitleDocument(formatContext, segment)
@@ -94,14 +96,20 @@ export default class ITtmlFormat extends IFormat {
     while (true) {
       const line = await subtitleLine(formatContext, () => reader.error === IOError.END)
       size += line.length + 1
-      if (size > 16 * 1024 * 1024) throw Error('Oversized TTML document')
+      if (size > 16 * 1024 * 1024) {
+        throw Error('Oversized TTML document')
+      }
       lines.push(line)
-      if (/<\/tt\s*>/.test(line)) break
-      if (segment?.until != null && reader.getPos() >= segment.until) throw Error('Incomplete TTML document')
+      if (/<\/tt\s*>/.test(line)) {
+        break
+      }
+      if (segment?.until != null && reader.getPos() >= segment.until) {
+        throw Error('Incomplete TTML document')
+      }
     }
     const result = ttml.parse(lines.join('\n'))
     const shift = BigInt(segment?.offsetMs ?? 0)
-    this.queue = result.queue.filter(cue => {
+    this.queue = result.queue.filter((cue) => {
       cue.pts += shift
       return !this.overlap.repeated(segment, cue.pts, cue.pts + cue.duration, cue.context, cue.region)
     })
@@ -122,7 +130,9 @@ export default class ITtmlFormat extends IFormat {
     }
     else {
       const fileSize = await formatContext.ioReader.fileSize()
-      if (fileSize <= 0n || fileSize > 16n * 1024n * 1024n) return errorType.DATA_INVALID
+      if (fileSize <= 0n || fileSize > 16n * 1024n * 1024n) {
+        return errorType.DATA_INVALID
+      }
       if (formatContext.preserveSubtitleDocuments) {
         const raw = await formatContext.ioReader.readBuffer(static_cast<int32>(fileSize))
         this.queue = [{ pts: 0n, duration: 0n, context: '', region: '', raw }]
@@ -147,7 +157,9 @@ export default class ITtmlFormat extends IFormat {
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
 
     if (formatContext.ioReader.flags & IOFlags.SLICE) {
-      while (this.index >= this.queue.length) await this.readDocument(formatContext)
+      while (this.index >= this.queue.length) {
+        await this.readDocument(formatContext)
+      }
     }
     else if (!this.queue.length) {
       return errorType.DATA_INVALID
@@ -169,7 +181,9 @@ export default class ITtmlFormat extends IFormat {
     avpacket.dts = avpacket.pts = cue.pts
     avpacket.duration = cue.duration
 
-    if (cue.offset) mapDocumentTime(avpacket, cue.offset)
+    if (cue.offset) {
+      mapDocumentTime(avpacket, cue.offset)
+    }
     const buffer = cue.raw || text.encode(cue.context)
     const data: pointer<uint8> = avMalloc(buffer.length)
     memcpyFromUint8Array(data, buffer.length, buffer)
@@ -190,7 +204,7 @@ export default class ITtmlFormat extends IFormat {
       return 0n
     }
     this.index = formatContext.preserveSubtitleDocuments ? 0
-      : firstUnexpiredCue(this.queue, timestamp, cue => cue.pts + cue.duration)
+      : firstUnexpiredCue(this.queue, timestamp, (cue) => cue.pts + cue.duration)
     return 0n
   }
 

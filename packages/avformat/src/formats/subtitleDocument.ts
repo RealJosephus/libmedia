@@ -5,8 +5,10 @@ import { addAVPacketSideData, type AVPacket, AVPacketSideDataType, avMalloc } fr
 
 /** One DASH resource, including comments and CDATA that look like XML
  * closing tags. The first read of the next resource sets the upper bound. */
-export async function readSubtitleDocument(context: AVIFormatContext,
-  segment: ReturnType<NonNullable<AVIFormatContext['subtitleSegmentAt']>>) {
+export async function readSubtitleDocument(
+  context: AVIFormatContext,
+  segment: ReturnType<NonNullable<AVIFormatContext['subtitleSegmentAt']>>
+) {
   const reader = context.ioReader
   const chunks: Uint8Array[] = []
   let size = 0
@@ -16,18 +18,26 @@ export async function readSubtitleDocument(context: AVIFormatContext,
         await reader.flush(1)
       }
       catch (error) {
-        if (size && reader.error === IOError.END) break
+        if (size && reader.error === IOError.END) {
+          break
+        }
         throw error
       }
     }
     const length = segment?.until == null ? reader.remainingLength()
       : Math.min(reader.remainingLength(), Number(segment.until - reader.getPos()))
-    if (length <= 0) break
+    if (length <= 0) {
+      break
+    }
     size += length
-    if (size > 16 * 1024 * 1024) throw Error('Oversized subtitle document')
+    if (size > 16 * 1024 * 1024) {
+      throw Error('Oversized subtitle document')
+    }
     chunks.push(await reader.readBuffer(length))
   }
-  if (!size) throw Error('Empty subtitle document')
+  if (!size) {
+    throw Error('Empty subtitle document')
+  }
   const result = new Uint8Array(size)
   let index = 0
   for (const chunk of chunks) {

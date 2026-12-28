@@ -45,7 +45,9 @@ const ThdLayout = [
 function trueHDLayout(map: number) {
   let layout = 0
   for (let i = 0; i < ThdLayout.length; i++) {
-    if ((map >>> i) & 1) layout += ThdLayout[i]
+    if ((map >>> i) & 1) {
+      layout += ThdLayout[i]
+    }
   }
   return layout
 }
@@ -60,7 +62,9 @@ function channelCount(layout: number) {
 }
 
 function mlpSampleRate(rateBits: number) {
-  if (rateBits === 0xf) return 0
+  if (rateBits === 0xf) {
+    return 0
+  }
   return (rateBits & 8 ? 44100 : 48000) << (rateBits & 7)
 }
 
@@ -102,18 +106,24 @@ export function parseHeader(buf: Uint8ArrayInterface): MlpHeaderInfo | number {
   // PES payloads start with a four-byte access unit header. A raw major
   // sync record begins directly at the sync word. Avoid copying the payload.
   const offset = hasMajorSync(buf, 0) ? 0 : 4
-  if (offset && !hasMajorSync(buf, offset)) return -1
+  if (offset && !hasMajorSync(buf, offset)) {
+    return -1
+  }
   const streamType = buf[offset + 3] as 0xba | 0xbb
   const trueHD = streamType === 0xba
   if (trueHD && (buf[offset + 25] & 1)) {
     const headerSize = 30 + 2 * (buf[offset + 26] >>> 4)
-    if (buf.length < offset + headerSize) return -1
+    if (buf.length < offset + headerSize) {
+      return -1
+    }
   }
 
   const rateBits = buf[offset + (trueHD ? 4 : 5)] >>> 4
   const sampleRate = mlpSampleRate(rateBits)
   const group1Bits = trueHD ? 24 : MlpQuants[buf[offset + 4] >>> 4]
-  if (!sampleRate || !group1Bits) return -2
+  if (!sampleRate || !group1Bits) {
+    return -2
+  }
 
   const assignment = (buf[offset + 5] << 16) | (buf[offset + 6] << 8) | buf[offset + 7]
   const channelArrangement = trueHD ? (assignment >>> 15) & 31 : assignment & 31
@@ -124,7 +134,9 @@ export function parseHeader(buf: Uint8ArrayInterface): MlpHeaderInfo | number {
   const channelsThdStream1 = channelCount(channelLayoutThdStream1)
   const channelsThdStream2 = channelCount(channelLayoutThdStream2)
   const channels = channelsThdStream2 || channelsThdStream1 || channelsMlp
-  if (!channels) return -2
+  if (!channels) {
+    return -2
+  }
 
   const peak = ((buf[offset + 14] & 0x7f) << 8) | buf[offset + 15]
   return {

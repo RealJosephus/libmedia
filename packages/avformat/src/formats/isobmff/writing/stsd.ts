@@ -66,8 +66,12 @@ function getTag(codecpar: AVCodecParameters, isobmffContext: IsobmffContext): Bo
   if (codecpar.codecTag) {
     const entry = digital2Tag(codecpar.codecTag)
     if (isobmffContext.disableDolbyVision && codecpar.codecId === AVCodecID.AV_CODEC_ID_HEVC) {
-      if (entry === 'dvh1') return BoxType.HVC1
-      if (entry === 'dvhe') return BoxType.HEV1
+      if (entry === 'dvh1') {
+        return BoxType.HVC1
+      }
+      if (entry === 'dvhe') {
+        return BoxType.HEV1
+      }
     }
     return entry as BoxType
   }

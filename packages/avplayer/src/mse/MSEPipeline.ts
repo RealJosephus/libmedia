@@ -324,20 +324,28 @@ export default class MSEPipeline extends Pipeline {
     const start = this.getSourceOpenHandler(task, startTimestamp)
     // The element can leave the document before the worker receives unregisterTask.
     source.onsourceclose = () => {
-      if (source !== task.mediaSource) return
+      if (source !== task.mediaSource) {
+        return
+      }
       task.prefetchEnabled = false
       task.audio?.loop?.stop()
       task.video?.loop?.stop()
     }
     task.releaseStreaming = observeStreaming(source, () => {
       for (const resource of [task.audio, task.video]) {
-        if (!resource) continue
+        if (!resource) {
+          continue
+        }
         resource.track.setSourceBuffer(this.createSourceBuffer(source, addressof(resource.oformatContext.streams[0].codecpar)))
-        resource.track.onBufferEvicted = removed => {
-          if (task.seeking) return
+        resource.track.onBufferEvicted = (removed) => {
+          if (task.seeking) {
+            return
+          }
           const position = task.currentTime + (task.pausing ? 0 : (getTimestamp() - task.currentTimeNTP) / 1000)
           resource.loop?.resetInterval()
-          if (resource.track.getBufferedDuration(position) > 0) return
+          if (resource.track.getBufferedDuration(position) > 0) {
+            return
+          }
           for (let i = 0; i < removed.length; i++) {
             if (removed.start(i) <= position && position < removed.end(i)) {
               task.controlIPCPort.notify('eviction', { time: position })
@@ -346,13 +354,21 @@ export default class MSEPipeline extends Pipeline {
           }
         }
       }
-    }, () => { task.opening = start() }, enabled => {
+    }, () => {
+      task.opening = start()
+    }, (enabled) => {
       task.prefetchEnabled = enabled
       task.controlIPCPort.notify('streaming', { enabled })
       for (const resource of [task.audio, task.video]) {
-        if (!resource?.loop || resource.ended) continue
-        if (!enabled) resource.loop.stop()
-        else if (!task.seeking && !task.pausing) resource.loop.start()
+        if (!resource?.loop || resource.ended) {
+          continue
+        }
+        if (!enabled) {
+          resource.loop.stop()
+        }
+        else if (!task.seeking && !task.pausing) {
+          resource.loop.start()
+        }
       }
     })
   }
@@ -363,7 +379,9 @@ export default class MSEPipeline extends Pipeline {
       task.mediaSource.onsourceopen = null
 
       await this.syncToKeyframe(task)
-      if (task.stopping) return
+      if (task.stopping) {
+        return
+      }
 
       let audioStartTimestamp = startTimestamp
       let videoStartTimestamp = startTimestamp
@@ -449,7 +467,9 @@ export default class MSEPipeline extends Pipeline {
       }
 
       await Promise.all(promises)
-      if (task.stopping) return
+      if (task.stopping) {
+        return
+      }
 
       let startAudioLoop = false
       let startVideoLoop = false
@@ -500,11 +520,15 @@ export default class MSEPipeline extends Pipeline {
         task.video.track.addBuffer(task.video.bufferQueue.flush())
       }
 
-      if (task.stopping) return
+      if (task.stopping) {
+        return
+      }
       if (task.audio) {
         this.createLoop(task.audio, task)
         if (startAudioLoop) {
-          if (task.prefetchEnabled && !task.pausing) task.audio.loop.start()
+          if (task.prefetchEnabled && !task.pausing) {
+            task.audio.loop.start()
+          }
         }
         else {
           this.finishResource(task.audio)
@@ -513,7 +537,9 @@ export default class MSEPipeline extends Pipeline {
       if (task.video) {
         this.createLoop(task.video, task)
         if (startVideoLoop) {
-          if (task.prefetchEnabled && !task.pausing) task.video.loop.start()
+          if (task.prefetchEnabled && !task.pausing) {
+            task.video.loop.start()
+          }
         }
         else {
           this.finishResource(task.video)
@@ -522,7 +548,9 @@ export default class MSEPipeline extends Pipeline {
 
       // 等待一定的缓冲
       await new Sleep(0.1)
-      if (task.stopping) return
+      if (task.stopping) {
+        return
+      }
 
       let min = 0
 
@@ -580,7 +608,9 @@ export default class MSEPipeline extends Pipeline {
     let entry = ''
     if (hevc) {
       entry = getMseVideoType(codecpar)?.entry
-      if (!entry) logger.fatal('No supported HEVC sample entry for this stream')
+      if (!entry) {
+        logger.fatal('No supported HEVC sample entry for this stream')
+      }
       codecpar.codecTag = mktag(entry)
     }
     return new OIsobmffFormat({
@@ -602,7 +632,9 @@ export default class MSEPipeline extends Pipeline {
 
   private appendMuxedBytes(resource: MSEResource) {
     resource.videoAppendWindow?.reset()
-    if (resource.bufferQueue.size) resource.track.addBuffer(resource.bufferQueue.flush())
+    if (resource.bufferQueue.size) {
+      resource.track.addBuffer(resource.bufferQueue.flush())
+    }
   }
 
   private drainVideoConfiguration(resource: MSEResource) {
@@ -855,7 +887,9 @@ export default class MSEPipeline extends Pipeline {
         resource.seekSync = null
       }
       if (task.stopping) {
-        if (packet > 0) task.avpacketPool.release(packet)
+        if (packet > 0) {
+          task.avpacketPool.release(packet)
+        }
         return
       }
       if (packet < 0) {
@@ -881,7 +915,9 @@ export default class MSEPipeline extends Pipeline {
   }
 
   private finishResource(resource: MSEResource) {
-    if (resource.ended) return
+    if (resource.ended) {
+      return
+    }
     resource.ended = true
     resource.loop?.stop()
     if (!resource.enableRawMpeg) {
@@ -906,7 +942,9 @@ export default class MSEPipeline extends Pipeline {
         canPlayBufferTime = 0
       }
       const window = resource.videoAppendWindow
-      if (window?.ready(now, canPlayBufferTime, resource.bufferQueue.byteLength)) this.appendMuxedBytes(resource)
+      if (window?.ready(now, canPlayBufferTime, resource.bufferQueue.byteLength)) {
+        this.appendMuxedBytes(resource)
+      }
 
       if (canPlayBufferTime > task.maxBuffer * (task.playRate > 100n ? (Number(task.playRate) / 100) : 1)) {
         resource.loop.emptyTask()
@@ -969,7 +1007,9 @@ export default class MSEPipeline extends Pipeline {
 
         if (window && resource.bufferQueue.size) {
           window.add(now)
-          if (window.ready(now, canPlayBufferTime, resource.bufferQueue.byteLength)) this.appendMuxedBytes(resource)
+          if (window.ready(now, canPlayBufferTime, resource.bufferQueue.byteLength)) {
+            this.appendMuxedBytes(resource)
+          }
         }
         else {
           this.appendMuxedBytes(resource)
@@ -1222,7 +1262,9 @@ export default class MSEPipeline extends Pipeline {
       }
       else if (codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
         resource.type = 'video'
-        if (!task.isLive) resource.videoAppendWindow = new VideoAppendWindow()
+        if (!task.isLive) {
+          resource.videoAppendWindow = new VideoAppendWindow()
+        }
         task.video = resource
         task.stats.width = codecpar.width
         task.stats.height = codecpar.height
@@ -1371,11 +1413,15 @@ export default class MSEPipeline extends Pipeline {
       if (!task.seeking) {
         if (task.audio) {
           task.audio.startTimestamp += static_cast<int64>(getTimestamp() - task.pauseTimestamp)
-          if (task.prefetchEnabled && !task.audio.ended) task.audio.loop?.start()
+          if (task.prefetchEnabled && !task.audio.ended) {
+            task.audio.loop?.start()
+          }
         }
         if (task.video) {
           task.video.startTimestamp += static_cast<int64>(getTimestamp() - task.pauseTimestamp)
-          if (task.prefetchEnabled && !task.video.ended) task.video.loop?.start()
+          if (task.prefetchEnabled && !task.video.ended) {
+            task.video.loop?.start()
+          }
         }
       }
       if (task.fakePlayTimer) {
@@ -1410,7 +1456,9 @@ export default class MSEPipeline extends Pipeline {
 
       await Promise.all(promise)
 
-      if (task.stopping) return
+      if (task.stopping) {
+        return
+      }
       task.seeking = true
 
       task.audio?.loop.stop()
@@ -1658,7 +1706,9 @@ export default class MSEPipeline extends Pipeline {
             task.pauseTimestamp = getTimestamp()
           }
           else {
-            if (task.prefetchEnabled) task.audio.loop.start()
+            if (task.prefetchEnabled) {
+              task.audio.loop.start()
+            }
           }
         }
       }
@@ -1693,7 +1743,9 @@ export default class MSEPipeline extends Pipeline {
             task.pauseTimestamp = getTimestamp()
           }
           else {
-            if (task.prefetchEnabled) task.video.loop.start()
+            if (task.prefetchEnabled) {
+              task.video.loop.start()
+            }
           }
         }
       }
@@ -1735,8 +1787,12 @@ export default class MSEPipeline extends Pipeline {
         })
       ])
 
-      if (task.audio?.packetEnded && !task.audio.backPacket) this.finishResource(task.audio)
-      if (task.video?.packetEnded && !task.video.backPacket) this.finishResource(task.video)
+      if (task.audio?.packetEnded && !task.audio.backPacket) {
+        this.finishResource(task.audio)
+      }
+      if (task.video?.packetEnded && !task.video.backPacket) {
+        this.finishResource(task.video)
+      }
 
       let min = 0
       let max = 0
@@ -2007,16 +2063,20 @@ export default class MSEPipeline extends Pipeline {
       task.releaseStreaming?.()
       task.fakePlayTimer?.destroy()
       const resources = [task.audio, task.video].filter(Boolean)
-      for (const resource of resources) resource.loop?.stop()
-      await Promise.all(resources.map(resource => resource.pullIPC.stop()))
+      for (const resource of resources) {
+        resource.loop?.stop()
+      }
+      await Promise.all(resources.map((resource) => resource.pullIPC.stop()))
       await task.opening
-      await Promise.all(resources.map(resource => resource.pendingPull))
+      await Promise.all(resources.map((resource) => resource.pendingPull))
       for (const resource of resources) {
         resource.loop?.destroy()
         resource.track.destroy()
         resource.pullIPC.destroy()
         for (const packet of [resource.frontPacket, resource.backPacket, ...resource.pullQueue.queue]) {
-          if (packet > 0) task.avpacketPool.release(packet)
+          if (packet > 0) {
+            task.avpacketPool.release(packet)
+          }
         }
         await resource.oformatContext.destroy()
         freeCodecParameters(resource.codecpar)

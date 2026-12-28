@@ -143,18 +143,24 @@ export default class DashIOLoader extends IOLoader {
       return
     }
     const initial = !resource.segments.length || resource.initedSegment !== media.initSegment
-    if (this.options.isLive && initial) this.addIgnoreSegment(resource, parts, this.minBuffer)
-    resource.segments = parts.map(source => ({ url: source.url, pending: source.pending, duration: source.segmentDuration, source }))
+    if (this.options.isLive && initial) {
+      this.addIgnoreSegment(resource, parts, this.minBuffer)
+    }
+    resource.segments = parts.map((source) => ({ url: source.url, pending: source.pending, duration: source.segmentDuration, source }))
     if (this.options.isLive) {
-      if (media.initSegment && initial) resource.segments.unshift({ url: media.initSegment })
+      if (media.initSegment && initial) {
+        resource.segments.unshift({ url: media.initSegment })
+      }
       resource.initedSegment = media.initSegment
     }
   }
 
   private subtitleIndex(origin: number) {
     const expected = this.subtitleOrigin[origin]
-    if (!expected) return -1
-    return this.mediaPlayList.mediaList.subtitle.findIndex(media => media.id === expected.id && media.lang === expected.lang
+    if (!expected) {
+      return -1
+    }
+    return this.mediaPlayList.mediaList.subtitle.findIndex((media) => media.id === expected.id && media.lang === expected.lang
       && media.mimeType === expected.mimeType && media.codecs === expected.codecs)
   }
 
@@ -164,22 +170,30 @@ export default class DashIOLoader extends IOLoader {
 
   public async openSubtitleChannel(key: string, index: number, language?: string, title?: string) {
     const tracks = this.mediaPlayList?.mediaList.subtitle
-    if (!tracks || this.aborted || this.subtitleChannels.has(key)) return false
+    if (!tracks || this.aborted || this.subtitleChannels.has(key)) {
+      return false
+    }
     const origin = index
     index = this.subtitleIndex(origin)
     const media = tracks[index]
-    if (!media || language && media.lang !== language || title && media.codecs !== title) return false
+    if (!media || language && media.lang !== language || title && media.codecs !== title) {
+      return false
+    }
     const resource = this.createResource(AVMediaType.AVMEDIA_TYPE_SUBTITLE)
     resource.selectedIndex = index
     this.refreshSubtitle(resource)
-    if (!resource.segments.length) return false
+    if (!resource.segments.length) {
+      return false
+    }
     this.subtitleChannels.set(key, { resource, origin })
     return true
   }
 
   public async closeSubtitleChannel(key: string) {
     const channel = this.subtitleChannels.get(key)
-    if (!channel) return
+    if (!channel) {
+      return
+    }
     this.subtitleChannels.delete(key)
     const resource = channel.resource
     resource.closed = true
@@ -467,14 +481,18 @@ export default class DashIOLoader extends IOLoader {
     this.aborted = false
 
     await this.fetchMediaPlayList()
-    if (this.aborted || !this.mediaPlayList) return IOError.ABORT
+    if (this.aborted || !this.mediaPlayList) {
+      return IOError.ABORT
+    }
     this.subtitleOrigin = this.mediaPlayList.mediaList.subtitle.map(({ id, lang, mimeType, codecs }) => ({ id, lang, mimeType, codecs }))
 
     return 0
   }
 
   private async readResource(buffer: Uint8ArrayInterface, resource: Resource) {
-    if (resource.closed || this.aborted) return IOError.END
+    if (resource.closed || this.aborted) {
+      return IOError.END
+    }
     let ret = 0
 
     if (resource.loader) {
@@ -701,7 +719,9 @@ export default class DashIOLoader extends IOLoader {
     }
     if (options.mediaType === AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
       const resource = options.subtitleChannel ? this.subtitleChannels.get(options.subtitleChannel)?.resource : this.subtitleResource
-      if (!resource || resource.closed) return errorType.INVALID_ARGUMENT
+      if (!resource || resource.closed) {
+        return errorType.INVALID_ARGUMENT
+      }
       await this.seekResource(timestamp, resource)
     }
 
@@ -743,7 +763,7 @@ export default class DashIOLoader extends IOLoader {
 
   public async abort() {
     this.abortSleep()
-    await Promise.all([...this.subtitleChannels.keys()].map(key => this.closeSubtitleChannel(key)))
+    await Promise.all([...this.subtitleChannels.keys()].map((key) => this.closeSubtitleChannel(key)))
     if (this.signal) {
       this.signal.abort()
     }
@@ -934,7 +954,7 @@ export default class DashIOLoader extends IOLoader {
       const media = this.mediaPlayList.mediaList.subtitle[index]
       const resource = this.subtitleResource
       if (this.options.isLive && media.mediaSegments) {
-        const current = media.mediaSegments.findIndex(segment => segment.url === resource.currentUri)
+        const current = media.mediaSegments.findIndex((segment) => segment.url === resource.currentUri)
         this.addHistory(resource, media.mediaSegments, current + 1)
       }
       resource.initedSegment = ''

@@ -94,7 +94,9 @@ export default class IWebVttFormat extends IFormat {
 
   private async readChunk(formatContext: AVIFormatContext) {
     const reader = formatContext.ioReader
-    if (formatContext.subtitleSegmentAt && !reader.remainingLength()) await reader.flush(1)
+    if (formatContext.subtitleSegmentAt && !reader.remainingLength()) {
+      await reader.flush(1)
+    }
     const pos = reader.getPos()
     const segment = formatContext.subtitleSegmentAt?.(pos)
     if (this.nextSegment || segment?.id !== this.segmentId) {
@@ -103,8 +105,12 @@ export default class IWebVttFormat extends IFormat {
       this.segmentId = segment?.id
     }
     const atEnd = () => reader.error === IOError.END
-    const chunk = await readBlock(() => subtitleLine(formatContext, atEnd), atEnd,
-      reader.flags & IOFlags.SLICE ? () => { this.nextSegment = true } : undefined)
+    const chunk = await readBlock(
+      () => subtitleLine(formatContext, atEnd), atEnd,
+      reader.flags & IOFlags.SLICE ? () => {
+        this.nextSegment = true
+      } : undefined
+    )
     return { chunk, pos, segment }
   }
 
@@ -140,10 +146,14 @@ export default class IWebVttFormat extends IFormat {
       }
 
       const timing = /^((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{1,3})[ \t]+-->[ \t]+((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{1,3})(?:[ \t]+(.*))?$/.exec(lines.shift()?.trim() || '')
-      if (!timing) continue
+      if (!timing) {
+        continue
+      }
       const start = time.hhColonDDColonSSDotMill2Int64(timing[1]) + this.baseTs
       const end = time.hhColonDDColonSSDotMill2Int64(timing[2]) + this.baseTs
-      if (end <= start) continue
+      if (end <= start) {
+        continue
+      }
       this.referenceTs = start
       const shift = discontinuityOffset(segment, start, end)
       const startTs = start + shift, endTs = end + shift
@@ -195,7 +205,9 @@ export default class IWebVttFormat extends IFormat {
     stream.metadata[AVStreamMetadataKey.STYLES] = styles
     // A live playlist can have many empty caption segments. Its signature
     // is enough to open the route without waiting for the first dialogue.
-    if (formatContext.subtitleSegmentAt) return 0
+    if (formatContext.subtitleSegmentAt) {
+      return 0
+    }
 
     let lastStartTs = 0n
 
@@ -318,7 +330,7 @@ export default class IWebVttFormat extends IFormat {
       this.index = 0
       return 0n
     }
-    this.index = firstUnexpiredCue(this.queue, timestamp, cue => cue.endTs)
+    this.index = firstUnexpiredCue(this.queue, timestamp, (cue) => cue.endTs)
     return 0n
   }
 

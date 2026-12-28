@@ -225,9 +225,7 @@ async function estimateDurationFromPts(formatContext: AVIFormatContext) {
  * @returns 成功返回 0，否则返回错误码
  */
 export async function analyzeStreams(formatContext: AVIFormatContext): Promise<int32> {
-  const probeResource = formatContext.getDecoderResource && probeDecoderResource(
-    (media: AVMediaType, codec: AVCodecID) => formatContext.getDecoderResource(media, codec)
-  )
+  const probeResource = formatContext.getDecoderResource && probeDecoderResource((media: AVMediaType, codec: AVCodecID) => formatContext.getDecoderResource(media, codec))
   const streamFirstGotMap: Record<int32, boolean> = {}
   const streamDtsMap: Record<int32, int64[]> = {}
   const streamPtsMap: Record<int32, int64[]> = {}
@@ -833,7 +831,9 @@ export async function seek(formatContext: AVIFormatContext, streamIndex: number,
 
   // Byte offsets are physical positions even on streams with a 90 kHz
   // clock. Only presentation timestamps enter the stream time base.
-  if (!(flags & AVSeekFlags.BYTE)) timestamp = avRescaleQ(timestamp, AV_MILLI_TIME_BASE_Q, stream.timeBase)
+  if (!(flags & AVSeekFlags.BYTE)) {
+    timestamp = avRescaleQ(timestamp, AV_MILLI_TIME_BASE_Q, stream.timeBase)
+  }
 
   let ret: int64
   try {

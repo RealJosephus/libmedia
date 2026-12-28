@@ -9,7 +9,9 @@ export interface TextSubtitleCue {
 }
 
 function percentage(text: string) {
-  if (!/^\d+(?:\.\d+)?%$/.test(text)) return null
+  if (!/^\d+(?:\.\d+)?%$/.test(text)) {
+    return null
+  }
   const n = parseFloat(text)
   return n <= 100 ? n : null
 }
@@ -17,33 +19,51 @@ function percentage(text: string) {
 /** Preserve the author's layout both for the built-in renderer and for a
  * host reading cues. Some engines only expose a subset of the cue setters. */
 function makeCue(event: TextSubtitleCue) {
-  if (typeof VTTCue !== 'function') return
+  if (typeof VTTCue !== 'function') {
+    return
+  }
   const cue = new VTTCue(event.start / 1000, event.end / 1000, event.text)
-  if (event.identifier) cue.id = event.identifier
+  if (event.identifier) {
+    cue.id = event.identifier
+  }
   const applied = new Set<string>()
   for (const token of (event.settings || '').split(/[ \t]+/)) {
     const colon = token.indexOf(':')
-    if (colon < 1) continue
+    if (colon < 1) {
+      continue
+    }
     const name = token.slice(0, colon)
-    if (applied.has(name)) continue
+    if (applied.has(name)) {
+      continue
+    }
     const [value, anchor] = token.slice(colon + 1).split(',')
     const percent = percentage(value)
     try {
-      if (name === 'vertical' && (value === 'lr' || value === 'rl')) cue.vertical = value
+      if (name === 'vertical' && (value === 'lr' || value === 'rl')) {
+        cue.vertical = value
+      }
       else if (name === 'align' && ['left', 'right', 'start', 'center', 'end'].includes(value)) {
         cue.align = value as VTTCue['align']
       }
-      else if (name === 'size' && percent !== null) cue.size = percent
+      else if (name === 'size' && percent !== null) {
+        cue.size = percent
+      }
       else if (name === 'line' && (percent !== null || /^-?\d+$/.test(value))) {
         cue.snapToLines = percent === null
         cue.line = percent ?? Number(value)
-        if (anchor === 'start' || anchor === 'center' || anchor === 'end') cue.lineAlign = anchor
+        if (anchor === 'start' || anchor === 'center' || anchor === 'end') {
+          cue.lineAlign = anchor
+        }
       }
       else if (name === 'position' && percent !== null) {
         cue.position = percent
-        if (anchor === 'line-left' || anchor === 'center' || anchor === 'line-right' || anchor === 'auto') cue.positionAlign = anchor
+        if (anchor === 'line-left' || anchor === 'center' || anchor === 'line-right' || anchor === 'auto') {
+          cue.positionAlign = anchor
+        }
       }
-      else continue
+      else {
+        continue
+      }
       applied.add(name)
     }
     catch {
@@ -70,25 +90,39 @@ export default class TextSubtitleBuffer {
   }
 
   append(start: bigint, duration: bigint, text: string, webvtt: boolean, position: bigint, settings?: string, identifier?: string) {
-    if (duration <= 0n) return
+    if (duration <= 0n) {
+      return
+    }
     if (this.cues.length >= 64 && this.cues.length % 64 === 0) {
-      this.cues = this.cues.filter(cue => cue.end > Number(position) - 60000)
+      this.cues = this.cues.filter((cue) => cue.end > Number(position) - 60000)
     }
     const event: TextSubtitleCue = { start: Number(start), end: Number(start + duration), text, webvtt }
     if (webvtt) {
-      if (settings) event.settings = settings
-      if (identifier) event.identifier = identifier
+      if (settings) {
+        event.settings = settings
+      }
+      if (identifier) {
+        event.identifier = identifier
+      }
       const cue = makeCue(event)
-      if (cue) event.cue = cue
+      if (cue) {
+        event.cue = cue
+      }
     }
     this.cues.push(event)
     this.from = Infinity
   }
 
   read(time: number, ahead = 0, history = 0): readonly TextSubtitleCue[] {
-    if (!Number.isFinite(ahead) || ahead < 0) ahead = 0
-    if (!Number.isFinite(history) || history < 0) history = 0
-    if (time >= this.from && time < this.until && ahead === this.ahead && history === this.history) return this.visible
+    if (!Number.isFinite(ahead) || ahead < 0) {
+      ahead = 0
+    }
+    if (!Number.isFinite(history) || history < 0) {
+      history = 0
+    }
+    if (time >= this.from && time < this.until && ahead === this.ahead && history === this.history) {
+      return this.visible
+    }
     this.ahead = ahead
     this.history = history
     this.from = -Infinity
@@ -98,15 +132,21 @@ export default class TextSubtitleBuffer {
       // History includes its outer boundary. For a live cue the unshifted
       // end remains exclusive, even at an exact frame boundary.
       const expiration = history ? cue.end + history + Number.EPSILON * (Math.abs(cue.end + history) || 1) : cue.end
-      if (time >= expiration) this.from = Math.max(this.from, expiration)
-      else if (time < cue.start - ahead) this.until = Math.min(this.until, cue.start - ahead)
+      if (time >= expiration) {
+        this.from = Math.max(this.from, expiration)
+      }
+      else if (time < cue.start - ahead) {
+        this.until = Math.min(this.until, cue.start - ahead)
+      }
       else {
         this.from = Math.max(this.from, cue.start - ahead)
         this.until = Math.min(this.until, expiration)
         active.push(cue)
       }
     }
-    if (active.length !== this.visible.length || active.some((cue, i) => cue !== this.visible[i])) this.visible = active
+    if (active.length !== this.visible.length || active.some((cue, i) => cue !== this.visible[i])) {
+      this.visible = active
+    }
     return this.visible
   }
 }

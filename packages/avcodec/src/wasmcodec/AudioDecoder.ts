@@ -137,7 +137,9 @@ export default class WasmAudioDecoder {
       }
     }
     finally {
-      if (decoderParameters !== parameters) free(decoderParameters)
+      if (decoderParameters !== parameters) {
+        free(decoderParameters)
+      }
       this.decoderOptions = accessof(optsP)
       free(optsP)
     }

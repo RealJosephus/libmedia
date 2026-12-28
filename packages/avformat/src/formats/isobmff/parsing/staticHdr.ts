@@ -9,7 +9,9 @@ import { readMasteringDisplay } from '../staticHdr'
 function setRational(target: pointer<AVRational>, value: number, scale: number) {
   let rational = { num: Math.round(value * scale), den: scale }
   avReduce(rational)
-  if (rational.num > 0x7fffffff) rational = avD2Q(value, 0x7fffffff)
+  if (rational.num > 0x7fffffff) {
+    rational = avD2Q(value, 0x7fffffff)
+  }
   target.num = rational.num
   target.den = rational.den
 }
@@ -32,8 +34,10 @@ export async function readMdcv(reader: IOReader, stream: AVStream, atom: Atom) {
   setRational(addressof(data.minLuminance), display.minLuminance, 10000)
   data.hasPrimaries = 1
   data.hasLuminance = 1
-  addSideData(addressof(stream.codecpar.codedSideData), addressof(stream.codecpar.nbCodedSideData),
-    AVPacketSideDataType.AV_PKT_DATA_MASTERING_DISPLAY_METADATA, data, sizeof(AVMasteringDisplayMetadata))
+  addSideData(
+    addressof(stream.codecpar.codedSideData), addressof(stream.codecpar.nbCodedSideData),
+    AVPacketSideDataType.AV_PKT_DATA_MASTERING_DISPLAY_METADATA, data, sizeof(AVMasteringDisplayMetadata)
+  )
 }
 
 export async function readClli(reader: IOReader, stream: AVStream, atom: Atom) {
@@ -47,6 +51,8 @@ export async function readClli(reader: IOReader, stream: AVStream, atom: Atom) {
   const data: pointer<AVContentLightMetadata> = avMallocz(sizeof(AVContentLightMetadata))
   data.maxCLL = maxCLL
   data.maxFALL = maxFALL
-  addSideData(addressof(stream.codecpar.codedSideData), addressof(stream.codecpar.nbCodedSideData),
-    AVPacketSideDataType.AV_PKT_DATA_CONTENT_LIGHT_LEVEL, data, sizeof(AVContentLightMetadata))
+  addSideData(
+    addressof(stream.codecpar.codedSideData), addressof(stream.codecpar.nbCodedSideData),
+    AVPacketSideDataType.AV_PKT_DATA_CONTENT_LIGHT_LEVEL, data, sizeof(AVContentLightMetadata)
+  )
 }

@@ -154,10 +154,10 @@ export default class AudioDecodePipeline extends Pipeline {
   }
 
   private async pullAVPacketInternal(task: SelfTask, leftIPCPort: IPCPort, clocked: boolean) {
-    const result = await leftIPCPort.request<pointer<AVPacketRef> | pointer<AVPacketRef>[] | AVPacketSerialize>(
-      'pull', this.canBatch(task, clocked) ? { batchAudio: true } : undefined
-    )
-    if (Array.isArray(result)) return result
+    const result = await leftIPCPort.request<pointer<AVPacketRef> | pointer<AVPacketRef>[] | AVPacketSerialize>('pull', this.canBatch(task, clocked) ? { batchAudio: true } : undefined)
+    if (Array.isArray(result)) {
+      return result
+    }
     if (is.number(result) || isPointer(result)) {
       return result as pointer<AVPacketRef>
     }
@@ -217,7 +217,9 @@ export default class AudioDecodePipeline extends Pipeline {
         task.stats.audioFrameBatches++
         rightIPCPort.reply(request, batch)
       }
-      else rightIPCPort.reply(request, frameCaches.shift())
+      else {
+        rightIPCPort.reply(request, frameCaches.shift())
+      }
     }
 
     rightIPCPort.on(REQUEST, async (request: RpcMessage) => {
@@ -231,34 +233,52 @@ export default class AudioDecodePipeline extends Pipeline {
         case 'pull': {
           const current = generation
           while (!frameCaches.length && !task.inputEnd && current === generation) {
-            if (task.pending) await task.pending
-            if (current !== generation) break
+            if (task.pending) {
+              await task.pending
+            }
+            if (current !== generation) {
+              break
+            }
             task.lastDecodeTimestamp = getTimestamp()
             const packet = await this.pullAVPacketInternal(task, leftIPCPort, !!request.params?.clocked)
 
             if (current !== generation) {
-              if (Array.isArray(packet)) packet.forEach(ref => task.avpacketPool.release(ref))
-              else if (packet > 0) task.avpacketPool.release(packet)
+              if (Array.isArray(packet)) {
+                packet.forEach((ref) => task.avpacketPool.release(ref))
+              }
+              else if (packet > 0) {
+                task.avpacketPool.release(packet)
+              }
               break
             }
             if (Array.isArray(packet)) {
-              for (const ref of packet) this.decodePacket(task, ref)
+              for (const ref of packet) {
+                this.decodePacket(task, ref)
+              }
             }
             else if (packet === IOError.END) {
               await task.decoder.flush()
               task.inputEnd = true
               logger.info(`audio decoder ended, taskId: ${task.taskId}`)
             }
-            else if (packet > 0) this.decodePacket(task, packet)
+            else if (packet > 0) {
+              this.decodePacket(task, packet)
+            }
             else {
               logger.error(`audio decode pull avpacket error, taskId: ${task.taskId}, ret: ${packet}`)
               rightIPCPort.reply(request, packet)
               return
             }
           }
-          if (current !== generation) rightIPCPort.reply(request, IOError.AGAIN)
-          else if (frameCaches.length) replyFrame(request)
-          else rightIPCPort.reply(request, IOError.END)
+          if (current !== generation) {
+            rightIPCPort.reply(request, IOError.AGAIN)
+          }
+          else if (frameCaches.length) {
+            replyFrame(request)
+          }
+          else {
+            rightIPCPort.reply(request, IOError.END)
+          }
           break
         }
       }

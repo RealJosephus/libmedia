@@ -27,16 +27,22 @@ export default class IDtsFormat extends IFormat {
       }
     }
     const header = dts.parseHeader(data)
-    if (header === -1 || !header.sampleRate || !header.channels) return
+    if (header === -1 || !header.sampleRate || !header.channels) {
+      return
+    }
     const bytes = 1 + ((data[5] & 3) << 12 | data[6] << 4 | data[7] >>> 4)
-    if (bytes < 96 || ctx.ioReader.getPos() + BigInt(bytes) > this.size) return
+    if (bytes < 96 || ctx.ioReader.getPos() + BigInt(bytes) > this.size) {
+      return
+    }
     return { bytes, samples: header.sampleBlock * dts.DTS_PCMBLOCK_SAMPLES, rate: header.sampleRate, channels: header.channels }
   }
 
   public async readHeader(ctx: AVIFormatContext) {
     this.size = await ctx.ioReader.fileSize()
     const frame = await this.header(ctx)
-    if (!frame) return errorType.DATA_INVALID
+    if (!frame) {
+      return errorType.DATA_INVALID
+    }
     const stream = ctx.createStream()
     stream.codecpar.codecType = AVMediaType.AVMEDIA_TYPE_AUDIO
     stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_DTS
@@ -51,14 +57,20 @@ export default class IDtsFormat extends IFormat {
 
   private remember(pos: bigint, rate: number) {
     const last = this.positions[this.positions.length - 1]
-    if (this.pts >= last.pts + BigInt(rate)) this.positions.push({ pts: this.pts, pos })
+    if (this.pts >= last.pts + BigInt(rate)) {
+      this.positions.push({ pts: this.pts, pos })
+    }
   }
 
   public async readAVPacket(ctx: AVIFormatContext, packet: pointer<AVPacket>) {
     const pos = ctx.ioReader.getPos()
-    if (pos === this.size) return IOError.END
+    if (pos === this.size) {
+      return IOError.END
+    }
     const frame = await this.header(ctx)
-    if (!frame) return errorType.DATA_INVALID
+    if (!frame) {
+      return errorType.DATA_INVALID
+    }
     const stream = ctx.streams[0]
     this.remember(pos, frame.rate)
     const data: pointer<uint8> = avMalloc(frame.bytes)
@@ -76,17 +88,25 @@ export default class IDtsFormat extends IFormat {
   }
 
   public async seek(ctx: AVIFormatContext, stream: AVStream, timestamp: int64, flags: int32) {
-    if (flags & AVSeekFlags.BYTE) return BigInt(errorType.FORMAT_NOT_SUPPORT)
+    if (flags & AVSeekFlags.BYTE) {
+      return BigInt(errorType.FORMAT_NOT_SUPPORT)
+    }
     const previous = ctx.ioReader.getPos()
     let index = this.positions.length - 1
-    while (index > 0 && this.positions[index].pts > timestamp) index--
+    while (index > 0 && this.positions[index].pts > timestamp) {
+      index--
+    }
     const start = this.positions[index]
     await ctx.ioReader.seek(start.pos)
     this.pts = start.pts
     while (this.pts < timestamp && ctx.ioReader.getPos() < this.size) {
       const frame = await this.header(ctx)
-      if (!frame) return BigInt(errorType.DATA_INVALID)
-      if (this.pts + BigInt(frame.samples) > timestamp) break
+      if (!frame) {
+        return BigInt(errorType.DATA_INVALID)
+      }
+      if (this.pts + BigInt(frame.samples) > timestamp) {
+        break
+      }
       this.remember(ctx.ioReader.getPos(), frame.rate)
       await ctx.ioReader.skip(frame.bytes)
       this.pts += BigInt(frame.samples)
@@ -94,5 +114,7 @@ export default class IDtsFormat extends IFormat {
     return previous
   }
 
-  public getAnalyzeStreamsCount() { return 1 }
+  public getAnalyzeStreamsCount() {
+    return 1
+  }
 }

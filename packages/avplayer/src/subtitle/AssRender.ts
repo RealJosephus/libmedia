@@ -317,7 +317,9 @@ export default class AssRender implements Render {
     const style = node.style
     style.cssText = 'font: 16px/1.25 Arial, sans-serif; font-size: 5.55cqh; color: white; text-shadow: 0 0 .11em black, 0 0 .05em black; white-space: pre-wrap; overflow-wrap: anywhere'
     this.store.box.style.containerType = 'size'
-    if (cue.vertical) style.writingMode = 'vertical-' + cue.vertical
+    if (cue.vertical) {
+      style.writingMode = 'vertical-' + cue.vertical
+    }
     style.textAlign = cue.align
     const align = !cue.positionAlign || cue.positionAlign === 'auto' ? cue.align : cue.positionAlign
     const factor = ['start', 'left', 'line-left'].includes(align) ? 0
@@ -329,13 +331,17 @@ export default class AssRender implements Render {
     let block = 0
     if (cue.line === 'auto') {
       node.dataset.autoLine = 'true'
-      const earlier = this.webvtt.filter(item => item.dataset.autoLine && item.style.writingMode === style.writingMode)
+      const earlier = this.webvtt.filter((item) => item.dataset.autoLine && item.style.writingMode === style.writingMode)
       const occupied = earlier.reduce((n, item) => n + (cue.vertical ? item.offsetWidth : item.offsetHeight), 0)
       style.insetBlockEnd = 'calc(4% + ' + occupied + 'px)'
     }
     else if (cue.snapToLines) {
-      if (cue.line < 0) style.insetBlockEnd = (-cue.line - 1) * 1.25 + 'em'
-      else style.insetBlockStart = cue.line * 1.25 + 'em'
+      if (cue.line < 0) {
+        style.insetBlockEnd = (-cue.line - 1) * 1.25 + 'em'
+      }
+      else {
+        style.insetBlockStart = cue.line * 1.25 + 'em'
+      }
     }
     else {
       style.insetBlockStart = cue.line + '%'
@@ -362,7 +368,7 @@ export default class AssRender implements Render {
   }
 
   public clearAll() {
-    this.webvtt.forEach(node => node.remove())
+    this.webvtt.forEach((node) => node.remove())
     this.webvtt.length = 0
     for (let i = this.store.actives.length - 1; i >= 0; i -= 1) {
       const dia = this.store.actives[i]
@@ -375,7 +381,7 @@ export default class AssRender implements Render {
   public resize() {
     const actions = this.store.actives.slice()
     this.resize_()
-    this.webvtt.forEach(node => this.store.box.append(node))
+    this.webvtt.forEach((node) => this.store.box.append(node))
     for (let i = 0; i < actions.length; i++) {
       this.framing(actions[i].__dialogue)
     }

@@ -71,7 +71,9 @@ export async function readFormatTag(ioReader: IOReader, codecpar: pointer<AVCode
   }
 
   if (audioFormat === 0xfffe) {
-    if (size < 40 || channels <= 0 || ioReader.isBigEndian()) return errorType.DATA_INVALID
+    if (size < 40 || channels <= 0 || ioReader.isBigEndian()) {
+      return errorType.DATA_INVALID
+    }
     codecpar.codecTag = 0
   }
   else {
@@ -86,10 +88,14 @@ export async function readFormatTag(ioReader: IOReader, codecpar: pointer<AVCode
     cbSize = Math.min(size, cbSize)
 
     if (audioFormat === 0xfffe) {
-      if (cbSize < 22) return errorType.DATA_INVALID
+      if (cbSize < 22) {
+        return errorType.DATA_INVALID
+      }
       await readWaveExtension(ioReader, codecpar)
       // The WAV packetizer requires an exact number of bits per sample.
-      if (!pcm.getBitsPerSample(codecpar.codecId)) return errorType.FORMAT_NOT_SUPPORT
+      if (!pcm.getBitsPerSample(codecpar.codecId)) {
+        return errorType.FORMAT_NOT_SUPPORT
+      }
       cbSize -= 22
       size -= 22
     }
@@ -190,8 +196,12 @@ async function readWaveExtension(ioReader: IOReader, codecpar: pointer<AVCodecPa
     codecpar.codecTag = parseInt(subFormat.slice(6, 8) + subFormat.slice(4, 6) + subFormat.slice(2, 4) + subFormat.slice(0, 2), 16)
     if (codecpar.codecTag === 1 || codecpar.codecTag === 3) {
       // A 24-bit sample stored in 32 bits still occupies four bytes.
-      if (!codecpar.bitsPerCodedSample) codecpar.bitsPerCodedSample = validBits
-      if (validBits && validBits <= codecpar.bitsPerCodedSample) codecpar.bitsPerRawSample = validBits
+      if (!codecpar.bitsPerCodedSample) {
+        codecpar.bitsPerCodedSample = validBits
+      }
+      if (validBits && validBits <= codecpar.bitsPerCodedSample) {
+        codecpar.bitsPerRawSample = validBits
+      }
     }
     else if (validBits) {
       codecpar.bitsPerCodedSample = validBits
@@ -231,7 +241,9 @@ export async function readWavHeader(ioReader: IOReader, stream: AVStream, size: 
     stream.codecpar.bitsPerCodedSample = await ioReader.readUint16()
   }
   if (id === 0xFFFE) {
-    if (size < 40) return errorType.DATA_INVALID
+    if (size < 40) {
+      return errorType.DATA_INVALID
+    }
     stream.codecpar.codecTag = 0
   }
   else {
@@ -247,7 +259,9 @@ export async function readWavHeader(ioReader: IOReader, stream: AVStream, size: 
     size -= 18
     cbSize = Math.min(cbSize, size)
     if (id === 0xfffe) {
-      if (cbSize < 22) return errorType.DATA_INVALID
+      if (cbSize < 22) {
+        return errorType.DATA_INVALID
+      }
       await readWaveformatex(ioReader, stream)
       cbSize -= 22
       size -= 22

@@ -1037,11 +1037,15 @@ export async function parseEbmlSyntax<T extends Record<string, any>>(
           break
         case EbmlType.BUFFER:
           if (id === EBMLId.FILE_DATA) {
-            value = await readAttachmentData(formatContext.ioReader, length,
-              !!(formatContext.ioReader.flags & IOFlags.SEEKABLE), (formatContext.privateData as MatroskaContext).deferFontAttachments)
+            value = await readAttachmentData(
+              formatContext.ioReader, length,
+              !!(formatContext.ioReader.flags & IOFlags.SEEKABLE), (formatContext.privateData as MatroskaContext).deferFontAttachments
+            )
             break
           }
-          if (length >= 20n * 1024n * 1024n) throw new RangeError('Matroska binary element exceeds the demuxer buffer limit')
+          if (length >= 20n * 1024n * 1024n) {
+            throw new RangeError('Matroska binary element exceeds the demuxer buffer limit')
+          }
           value = {
             pos: formatContext.ioReader.getPos(),
             size: length,

@@ -37,10 +37,16 @@ export interface PCMParameters {
 }
 
 function ownParameters(parameters: PCMParameters): PCMParameters {
-  if (!parameters.layout && !parameters.channelMask) return { ...parameters, layout: nullptr }
+  if (!parameters.layout && !parameters.channelMask) {
+    return { ...parameters, layout: nullptr }
+  }
   const layout: pointer<AVChannelLayout> = avMallocz(sizeof(AVChannelLayout))
-  if (parameters.layout) channel.copyChannelLayout(layout, parameters.layout)
-  else channel.setChannelLayoutFromMask(layout, parameters.channelMask)
+  if (parameters.layout) {
+    channel.copyChannelLayout(layout, parameters.layout)
+  }
+  else {
+    channel.setChannelLayoutFromMask(layout, parameters.channelMask)
+  }
   return { ...parameters, layout }
 }
 

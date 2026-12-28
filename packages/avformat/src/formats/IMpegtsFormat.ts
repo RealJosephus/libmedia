@@ -199,10 +199,12 @@ export default class IMpegtsFormat extends IFormat {
         return errorType.DATA_INVALID
       }
       this.firstTSPacketPos = formatContext.ioReader.getPos()
-      this.context.program2Pmt.forEach(pmt => {
+      this.context.program2Pmt.forEach((pmt) => {
         pmt.pid2ESDescriptor.forEach((list, pid) => {
           if (aribCaptionProfile(pmt.pid2StreamType.get(pid), list) !== undefined
-            || list.some(descriptor => descriptor.tag === 0x59 || descriptor.tag === 0x56 || descriptor.tag === 0x46)) this.captionPids.add(pid)
+            || list.some((descriptor) => descriptor.tag === 0x59 || descriptor.tag === 0x56 || descriptor.tag === 0x46)) {
+            this.captionPids.add(pid)
+          }
         })
       })
       const flags = formatContext.ioReader.flags
@@ -253,7 +255,9 @@ export default class IMpegtsFormat extends IFormat {
   }
 
   private handlePES(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>, pes: PES, stream: AVStream) {
-    if (this.captionPids.size && pes.pts !== NOPTS_VALUE_BIGINT) this.captionClock = pes.pts
+    if (this.captionPids.size && pes.pts !== NOPTS_VALUE_BIGINT) {
+      this.captionClock = pes.pts
+    }
 
     if (pes.randomAccessIndicator || stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {
       avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
@@ -415,7 +419,9 @@ export default class IMpegtsFormat extends IFormat {
         }
       }
       else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_VC1) {
-        if (probeVC1(stream, pes.payload)) avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+        if (probeVC1(stream, pes.payload)) {
+          avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+        }
       }
       else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MLP
         || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TRUEHD
@@ -438,7 +444,9 @@ export default class IMpegtsFormat extends IFormat {
       const track = i ? initStream(formatContext, pid, formatContext.createStream(), this.context) : stream
       track.metadata[AVStreamMetadataKey.LANGUAGE] = page.language
       track.metadata.teletextPage = page.page
-      if (page.hearingImpaired) track.disposition |= AVDisposition.HEARING_IMPAIRED
+      if (page.hearingImpaired) {
+        track.disposition |= AVDisposition.HEARING_IMPAIRED
+      }
       // Preserve the DVB selector and BCD page bytes in codec private data.
       track.codecpar.extradata = avMalloc(2)
       memcpyFromUint8Array(track.codecpar.extradata, 2, new Uint8Array([page.selector, page.bcd]))
@@ -463,7 +471,9 @@ export default class IMpegtsFormat extends IFormat {
           let channel = channels.get(language.tag)
           if (!channel) {
             channel = channels.size ? formatContext.createStream() : stream
-            if (channel !== stream) initStream(formatContext, pid, channel, this.context)
+            if (channel !== stream) {
+              initStream(formatContext, pid, channel, this.context)
+            }
             channels.set(language.tag, channel)
             // Bootstrap a decoder that is opened after a seek between two
             // periodic management broadcasts, including management DRCS.
@@ -485,10 +495,14 @@ export default class IMpegtsFormat extends IFormat {
       pes.dts = group.dts === NOPTS_VALUE_BIGINT ? pes.pts : group.dts
       pes.pos = group.pos
       for (const [tag, channel] of channels) {
-        if (group.tag >= 0 && group.tag !== tag) continue
+        if (group.tag >= 0 && group.tag !== tag) {
+          continue
+        }
         const packet = emitted ? createAVPacket() : avpacket
         this.handlePES(formatContext, packet, pes, channel)
-        if (emitted) formatContext.interval.packetBuffer.push(packet)
+        if (emitted) {
+          formatContext.interval.packetBuffer.push(packet)
+        }
         emitted = true
       }
     }
@@ -510,16 +524,24 @@ export default class IMpegtsFormat extends IFormat {
     }
 
     if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_TELETEXT) {
-      if (pes.pts === NOPTS_VALUE_BIGINT) pes.pts = this.captionClock
-      if (pes.dts === NOPTS_VALUE_BIGINT) pes.dts = pes.pts
+      if (pes.pts === NOPTS_VALUE_BIGINT) {
+        pes.pts = this.captionClock
+      }
+      if (pes.dts === NOPTS_VALUE_BIGINT) {
+        pes.dts = pes.pts
+      }
       const result = this.handlePES(formatContext, avpacket, pes, stream)
-      if (result < 0) return result
+      if (result < 0) {
+        return result
+      }
       // A packet can carry several magazines and references to other pages.
       // Give each decoder the full service, sharing one immutable PES buffer.
       const channels = this.teletext.get(streamContext.pid)
       for (let i = 1; i < channels.length; i++) {
         const channel = channels[i]
-        if (channel.startTime === NOPTS_VALUE_BIGINT) channel.startTime = stream.startTime
+        if (channel.startTime === NOPTS_VALUE_BIGINT) {
+          channel.startTime = stream.startTime
+        }
         const packet = createAVPacket()
         refAVPacket(packet, avpacket)
         packet.streamIndex = channel.index
@@ -676,13 +698,17 @@ export default class IMpegtsFormat extends IFormat {
           this.captionWindow?.observe(tsPacket, discontinuity)
           if (this.captionPids.has(tsPacket.pid)) {
             const previous = this.captionCounters.get(tsPacket.pid)
-            if (!discontinuity && tsPacket.payload && previous === tsPacket.continuityCounter) continue
+            if (!discontinuity && tsPacket.payload && previous === tsPacket.continuityCounter) {
+              continue
+            }
             if (discontinuity || tsPacket.payload && previous !== undefined && ((previous + 1) & 15) !== tsPacket.continuityCounter) {
               this.context.tsSliceQueueMap.delete(tsPacket.pid)
               this.captions.get(tsPacket.pid)?.assembler.clear()
               this.captionCounters.delete(tsPacket.pid)
             }
-            if (tsPacket.payload) this.captionCounters.set(tsPacket.pid, tsPacket.continuityCounter)
+            if (tsPacket.payload) {
+              this.captionCounters.set(tsPacket.pid, tsPacket.continuityCounter)
+            }
           }
           if (!tsPacket.payload) {
             continue
@@ -823,7 +849,9 @@ export default class IMpegtsFormat extends IFormat {
           // A short final segment can have fewer than five packets. Require
           // one complete candidate before accepting EOF as a sync boundary.
           count = 0
-          if (pos < 0n) continue
+          if (pos < 0n) {
+            continue
+          }
           const prefix = this.context.tsPacketSize === mpegts.TS_DVHS_PACKET_SIZE ? 4 : 0
           await formatContext.ioReader.peekBuffer(this.context.tsPacketSize - prefix - 1)
           count = 1
@@ -918,11 +946,11 @@ export default class IMpegtsFormat extends IFormat {
 
     this.cacheTSPacket.length = 0
     this.captionCounters.clear()
-    this.captions.forEach(caption => caption.assembler.clear())
+    this.captions.forEach((caption) => caption.assembler.clear())
     const end = async () => {
       this.captionClock = 0n
       this.captionCounters.clear()
-      this.captions.forEach(caption => caption.assembler.clear())
+      this.captions.forEach((caption) => caption.assembler.clear())
       this.context.tsSliceQueueMap.forEach((queue) => {
         clearTSSliceQueue(queue)
       })

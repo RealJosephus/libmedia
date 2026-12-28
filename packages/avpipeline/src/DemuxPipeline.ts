@@ -280,7 +280,9 @@ export default class DemuxPipeline extends Pipeline {
           params.ioloaderOptions = options.ioloaderOptions
         }
         const ret = await leftIPCPort.request<int32>('seek', params)
-        if (ret === 0) segments?.reset(pos)
+        if (ret === 0) {
+          segments?.reset(pos)
+        }
         return ret
       }
       catch (error) {
@@ -318,7 +320,9 @@ export default class DemuxPipeline extends Pipeline {
     const formatContext = createAVIFormatContext()
     formatContext.ioReader = ioReader
     formatContext.preserveSubtitleDocuments = !!options.formatOptions?.preserveSubtitleDocuments
-    if (segments) formatContext.subtitleSegmentAt = pos => segments.at(pos)
+    if (segments) {
+      formatContext.subtitleSegmentAt = (pos) => segments.at(pos)
+    }
     formatContext.ioWriter = ioWriter
 
     if (support.wasmBaseSupported) {
@@ -388,8 +392,12 @@ export default class DemuxPipeline extends Pipeline {
         if (task.format !== AVFormat.RTSP) {
           format = await analyzeAVFormat(task.ioReader, task.format)
           const segment = task.formatContext.subtitleSegmentAt?.(task.ioReader.getPos())
-          if (segment?.mimeType === 'application/ttml+xml') format = AVFormat.TTML
-          if (segment?.mimeType === 'text/vtt') format = AVFormat.WEBVTT
+          if (segment?.mimeType === 'application/ttml+xml') {
+            format = AVFormat.TTML
+          }
+          if (segment?.mimeType === 'text/vtt') {
+            format = AVFormat.WEBVTT
+          }
           task.format = format
         }
         else {
@@ -641,10 +649,14 @@ export default class DemuxPipeline extends Pipeline {
         let bytes = 0
         for (const packet of task.formatContext.interval.packetBuffer) {
           const sample = this.captionSample(task, packet)
-          if (!sample) continue
+          if (!sample) {
+            continue
+          }
           task.captionCarrier = true
           bytes += sample.data.length
-          if (bytes > 1024 * 1024) break
+          if (bytes > 1024 * 1024) {
+            break
+          }
           const entries = probes.get(sample.source) || []
           entries.push(sample)
           probes.set(sample.source, entries)
@@ -708,7 +720,9 @@ export default class DemuxPipeline extends Pipeline {
     const task = this.tasks.get(taskId)
     if (task?.realFormat === AVFormat.MATROSKA) {
       const packet = (task.formatContext.iformat as IMatroskaFormat).bufferedCuePacket(streamIndex, timeSeconds, clusterOffset)
-      if (packet && packet !== 'buffered') return { packet }
+      if (packet && packet !== 'buffered') {
+        return { packet }
+      }
       // The next keyframe may still be in the reader's read-ahead window, before demux.
       const reader = task.ioReader
       const start = Number(BigInt(clusterOffset) - reader.getPos()) + reader.getPointer()
@@ -733,7 +747,7 @@ export default class DemuxPipeline extends Pipeline {
       // Format probing can buffer seconds of interleaved video. A later
       // clear in that buffer cannot be pulled until the video advances.
       // Let the renderer decide whether it belongs to the current display.
-      const next = task.formatContext.interval.packetBuffer.find(p => p.streamIndex === index)
+      const next = task.formatContext.interval.packetBuffer.find((p) => p.streamIndex === index)
       if (next) {
         return {
           bufferedSubtitle: packet,
@@ -763,7 +777,9 @@ export default class DemuxPipeline extends Pipeline {
 
   private packetBytes(packet: pointer<AVPacketRef>) {
     let bytes = packet.size
-    for (let i = 0; i < packet.sideDataElems; i++) bytes += Number(packet.sideData[i].size)
+    for (let i = 0; i < packet.sideDataElems; i++) {
+      bytes += Number(packet.sideData[i].size)
+    }
     return bytes
   }
 
@@ -784,7 +800,9 @@ export default class DemuxPipeline extends Pipeline {
 
   private captionSample(task: SelfTask, packet: pointer<AVPacket>): ClosedCaptionSample | undefined {
     const stream = task.formatContext.streams[packet.streamIndex]
-    if (packet.pts === NOPTS_VALUE_BIGINT || !stream || !packet.size) return
+    if (packet.pts === NOPTS_VALUE_BIGINT || !stream || !packet.size) {
+      return
+    }
     const codec = stream.codecpar.codecId
     const encoding: CaptionEncoding = codec === AVCodecID.AV_CODEC_ID_H264 ? 'h264'
       : codec === AVCodecID.AV_CODEC_ID_HEVC ? 'hevc'
@@ -793,7 +811,9 @@ export default class DemuxPipeline extends Pipeline {
             : codec === AVCodecID.AV_CODEC_ID_AV1 ? 'av1'
               : codec === AVCodecID.AV_CODEC_ID_EIA_608 ? 'quicktime' : undefined
     const side = getAVPacketSideData(packet, AVPacketSideDataType.AV_PKT_DATA_A53_CC)
-    if (!encoding && !side) return
+    if (!encoding && !side) {
+      return
+    }
     let size = 0
     if (!side && (encoding === 'h264' || encoding === 'hevc' || encoding === 'vvc')
       && !(packet.flags & AVPacketFlags.AV_PKT_FLAG_H26X_ANNEXB)
@@ -803,35 +823,53 @@ export default class DemuxPipeline extends Pipeline {
         const value = stream.codecpar.extradata[field]
         size = ((encoding === 'vvc' ? value >> 1 : value) & 3) + 1
       }
-      else size = 4
+      else {
+        size = 4
+      }
     }
     const data = side ? extractClosedCaptions(mapUint8Array(side.data, side.size), 'cc_data')
       : extractClosedCaptions(getAVPacketData(packet), encoding, size)
-    if (data) return {
-      data, source: stream.id,
-      time: Number(avRescaleQ2(packet.pts, addressof(packet.timeBase), AV_MILLI_TIME_BASE_Q))
+    if (data) {
+      return {
+        data, source: stream.id,
+        time: Number(avRescaleQ2(packet.pts, addressof(packet.timeBase), AV_MILLI_TIME_BASE_Q))
+      }
     }
   }
 
   private sendCaptions(task: SelfTask, frames: ClosedCaptionSample[], reset = false) {
-    if (!reset && frames.length) frames = task.captionReplay.append(frames)
-    if (!reset && !frames.length) return
+    if (!reset && frames.length) {
+      frames = task.captionReplay.append(frames)
+    }
+    if (!reset && !frames.length) {
+      return
+    }
     task.controlIPCPort?.notify('closedCaptions', { taskId: task.taskId, frames, reset })
   }
 
   private observeCaptions(task: SelfTask, packet: pointer<AVPacketRef>) {
     const stream = task.formatContext.streams[packet.streamIndex]
     if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO
-      && stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_EIA_608) return
+      && stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_EIA_608) {
+      return
+    }
     const time = packet.dts !== NOPTS_VALUE_BIGINT ? packet.dts : packet.pts
-    if (time === NOPTS_VALUE_BIGINT) return
+    if (time === NOPTS_VALUE_BIGINT) {
+      return
+    }
     const dts = Number(avRescaleQ2(time, addressof(packet.timeBase), AV_MILLI_TIME_BASE_Q))
     task.captionReplay ??= new CaptionReplay()
-    if (stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) task.captionReplay.advance(dts)
+    if (stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
+      task.captionReplay.advance(dts)
+    }
     const sample = this.captionSample(task, packet)
-    if (sample) task.captionCarrier = true
+    if (sample) {
+      task.captionCarrier = true
+    }
     if (!task.captions.has(stream.id)) {
-      if (!sample) return
+      if (!sample) {
+        return
+      }
       task.captions.set(stream.id, new CaptionOrder())
     }
     const ready = task.captions.get(stream.id).push(sample, dts)
@@ -839,18 +877,26 @@ export default class DemuxPipeline extends Pipeline {
   }
 
   private rememberSubtitle(task: SelfTask, packet: pointer<AVPacketRef>) {
-    if (task.captions) this.observeCaptions(task, packet)
+    if (task.captions) {
+      this.observeCaptions(task, packet)
+    }
     if (!task.subtitleHistory || task.formatContext.streams[packet.streamIndex].codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE
-      || packet.size <= 0 || packet.size > 4 * 1024 * 1024) return
-    task.subtitleHistory.append(serializeAVPacket(packet),
+      || packet.size <= 0 || packet.size > 4 * 1024 * 1024) {
+      return
+    }
+    task.subtitleHistory.append(
+      serializeAVPacket(packet),
       avRescaleQ2(packet.pts, addressof(packet.timeBase), AV_MILLI_TIME_BASE_Q),
-      avRescaleQ2(packet.duration, addressof(packet.timeBase), AV_MILLI_TIME_BASE_Q))
+      avRescaleQ2(packet.duration, addressof(packet.timeBase), AV_MILLI_TIME_BASE_Q)
+    )
   }
 
   private clearSubtitleQueue(task: SelfTask, index: number) {
     const queue = task.cacheAVPackets.get(index)
-    if (!queue) return
-    queue.forEach(packet => task.avpacketPool.release(packet))
+    if (!queue) {
+      return
+    }
+    queue.forEach((packet) => task.avpacketPool.release(packet))
     queue.length = 0
     task.subtitleReplay.delete(index)
     task.subtitleQueueBytes.delete(index)
@@ -871,7 +917,9 @@ export default class DemuxPipeline extends Pipeline {
 
   public async disconnectSubtitle(taskId: string, index: number) {
     const task = this.tasks.get(taskId)
-    if (!task || task.formatContext.streams[index]?.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return
+    if (!task || task.formatContext.streams[index]?.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+      return
+    }
     this.clearSubtitleQueue(task, index)
     task.rightIPCPorts.get(index)?.destroy()
     task.rightIPCPorts.delete(index)
@@ -881,37 +929,47 @@ export default class DemuxPipeline extends Pipeline {
 
   public async replaySubtitle(taskId: string, index: number, position: bigint): Promise<boolean> {
     const task = this.tasks.get(taskId)
-    if (!task?.cacheAVPackets.has(index)) return false
+    if (!task?.cacheAVPackets.has(index)) {
+      return false
+    }
     const stream = task.formatContext.streams[index]
-    if (stream?.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) return false
+    if (stream?.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+      return false
+    }
     const codec = stream.codecpar.codecId
     const format = codec === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE ? 'pgs'
       : codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE ? 'dvb'
         : codec === AVCodecID.AV_CODEC_ID_DVB_TELETEXT ? 'teletext'
-        : codec === AVCodecID.AV_CODEC_ID_ARIB_CAPTION ? 'arib'
-          : codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE ? 'vobsub' : 'text'
+          : codec === AVCodecID.AV_CODEC_ID_ARIB_CAPTION ? 'arib'
+            : codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE ? 'vobsub' : 'text'
     const avi = task.realFormat === AVFormat.AVI && codec === AVCodecID.AV_CODEC_ID_XSUB
     const document = task.realFormat === AVFormat.ISOBMFF && task.formatContext.preserveSubtitleDocuments
       && (codec === AVCodecID.AV_CODEC_ID_MOV_TEXT || codec === AVCodecID.AV_CODEC_ID_TTML)
     const restore = task.lastSubtitleSeek > 0n && (avi || document && position < task.lastSubtitleSeek || task.realFormat === AVFormat.MATROSKA
       && (position < task.lastSubtitleSeek || format === 'pgs' || format === 'dvb'))
-    if (!task.subtitleHistory && !restore) return true
+    if (!task.subtitleHistory && !restore) {
+      return true
+    }
     const running = restore && task.loop?.isStarted()
-    if (running) await task.loop.stopBeforeNextTick()
+    if (running) {
+      await task.loop.stopBeforeNextTick()
+    }
     try {
       this.clearSubtitleQueue(task, index)
       const replay = task.subtitleHistory?.replay(index, position, format) ?? []
       if (restore) {
         const reader = task.formatContext.iformat as IMatroskaFormat | IAviFormat | IIsobmffFormat
-        const seen = new Set(replay.map(packet => packet.pos + '/' + packet.pts))
+        const seen = new Set(replay.map((packet) => packet.pos + '/' + packet.pts))
         const missing = await reader.readSubtitleWindow(task.formatContext, index, position, task.lastSubtitleSeek, seen)
-        replay.unshift(...missing.filter(packet => !seen.has(packet.pos + '/' + packet.pts)))
+        replay.unshift(...missing.filter((packet) => !seen.has(packet.pos + '/' + packet.pts)))
       }
       task.subtitleReplay.set(index, replay)
       return true
     }
     finally {
-      if (running && !task.demuxEnded) task.loop.start()
+      if (running && !task.demuxEnded) {
+        task.loop.start()
+      }
     }
   }
 
@@ -964,7 +1022,9 @@ export default class DemuxPipeline extends Pipeline {
               }
               const avpacket = cacheAVPackets.shift()
               const bytes = task.subtitleQueueBytes.get(ipcPort.streamIndex)
-              if (bytes != null) task.subtitleQueueBytes.set(ipcPort.streamIndex, bytes - this.packetBytes(avpacket))
+              if (bytes != null) {
+                task.subtitleQueueBytes.set(ipcPort.streamIndex, bytes - this.packetBytes(avpacket))
+              }
               if (task.stats !== nullptr && avpacket > 0) {
                 if (task.formatContext.streams[avpacket.streamIndex].codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {
                   task.stats.audioPacketQueueLength--
@@ -993,7 +1053,9 @@ export default class DemuxPipeline extends Pipeline {
       task.rightIPCPorts.set(streamIndex, ipcPort)
       if (position != null) {
         try {
-          if (!await this.replaySubtitle(taskId, streamIndex, position)) throw Error('Subtitle stream unavailable')
+          if (!await this.replaySubtitle(taskId, streamIndex, position)) {
+            throw Error('Subtitle stream unavailable')
+          }
         }
         catch (error) {
           await this.disconnectSubtitle(taskId, streamIndex)
@@ -1239,7 +1301,7 @@ export default class DemuxPipeline extends Pipeline {
     }
     else {
       task.avpacketPool.release(avpacket)
-      task.captions?.forEach(order => this.sendCaptions(task, order.flush()))
+      task.captions?.forEach((order) => this.sendCaptions(task, order.flush()))
       if (ret !== IOError.END && ret !== IOError.ABORT) {
         task.controlIPCPort.notify('demuxError', {
           code: ret
@@ -1279,7 +1341,9 @@ export default class DemuxPipeline extends Pipeline {
     const task = this.tasks.get(taskId)
     if (task) {
       task.prefetchSuspended = !enabled
-      if (enabled && task.loop?.isStarted()) task.loop.resetInterval()
+      if (enabled && task.loop?.isStarted()) {
+        task.loop.resetInterval()
+      }
     }
   }
 
@@ -1292,10 +1356,10 @@ export default class DemuxPipeline extends Pipeline {
       if (task.loop) {
         task.loop.destroy()
       }
-      const media = task.formatContext.streams.some(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO
+      const media = task.formatContext.streams.some((stream) => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO
         || stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO)
       if ((media || isLive && task.ioloaderOptions?.subtitleChannel)
-        && task.formatContext.streams.some(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)) {
+        && task.formatContext.streams.some((stream) => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)) {
         task.subtitleHistory ??= new SubtitlePacketHistory()
       }
       const maximum = cheapConfig.HEAP_MAXIMUM * 65536
@@ -1306,7 +1370,9 @@ export default class DemuxPipeline extends Pipeline {
         for (const queues of [task.cacheAVPackets, task.pendingAVPackets]) {
           for (const packets of queues.values()) {
             for (const packet of packets) {
-              if (packet <= 0) continue
+              if (packet <= 0) {
+                continue
+              }
               bytes += this.packetBytes(packet)
             }
           }
@@ -1319,7 +1385,9 @@ export default class DemuxPipeline extends Pipeline {
         let demanded = false
         task.cacheRequests.forEach((request, index) => {
           if (!media || index === STREAM_INDEX_ALL
-            || task.formatContext.streams[index].codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) demanded = true
+            || task.formatContext.streams[index].codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+            demanded = true
+          }
         })
         return (!demanded && task.prefetchSuspended) || budget.shouldWait(Date.now(), demanded, readHeap, readPackets)
       }
@@ -1395,40 +1463,58 @@ export default class DemuxPipeline extends Pipeline {
 
   private async captionPreroll(task: SelfTask, timestamp: int64, flags: int32, streamIndex: int32) {
     const target = Number(timestamp)
-    if (!task.captions || !Number.isSafeInteger(target) || target <= 0 || flags & AVSeekFlags.BYTE) return
-    if (task.captionReplay?.covers(target)) return task.captionReplay
+    if (!task.captions || !Number.isSafeInteger(target) || target <= 0 || flags & AVSeekFlags.BYTE) {
+      return
+    }
+    if (task.captionReplay?.covers(target)) {
+      return task.captionReplay
+    }
     const context = task.formatContext
     if (task.isLive || (flags & (AVSeekFlags.TIMESTAMP | AVSeekFlags.ANY))
       || !(context.ioReader.flags & IOFlags.SEEKABLE) || context.ioReader.flags & (IOFlags.SLICE | IOFlags.ABORT)
-      || !(task.captionCarrier || context.streams.some(stream => stream.metadata.captionServices?.length
-        || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_EIA_608))) return
+      || !(task.captionCarrier || context.streams.some((stream) => stream.metadata.captionServices?.length
+        || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_EIA_608))) {
+      return
+    }
     // Decode the transport only. Avoid a second source, decoding old video,
     // or an extra range request for ordinary media with no CC service.
     const start = bigint.max(0n, timestamp - 20000n)
     const result = await demux.seek(context, streamIndex, start, flags)
-    if (result < 0n) return
+    if (result < 0n) {
+      return
+    }
     const replay = new CaptionReplay()
     const packet = task.avpacketPool.alloc() as pointer<AVPacketRef>
     let bytes = 0
     try {
       for (let count = 0; count < 8192 && bytes < 32 * 1024 * 1024; count++) {
-        if (context.ioReader.flags & IOFlags.ABORT) break
+        if (context.ioReader.flags & IOFlags.ABORT) {
+          break
+        }
         const ret = await demux.readAVPacket(context, packet)
         if (ret < 0) {
-          if (ret === IOError.END) replay.advance(target)
+          if (ret === IOError.END) {
+            replay.advance(target)
+          }
           break
         }
         bytes += packet.size
         const stream = context.streams[packet.streamIndex]
         const video = stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO
-        if (!video && stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_EIA_608) continue
+        if (!video && stream.codecpar.codecId !== AVCodecID.AV_CODEC_ID_EIA_608) {
+          continue
+        }
         const sample = this.captionSample(task, packet)
-        if (sample) replay.append([sample])
+        if (sample) {
+          replay.append([sample])
+        }
         const clock = packet.dts !== NOPTS_VALUE_BIGINT ? packet.dts : packet.pts
         if (video && clock !== NOPTS_VALUE_BIGINT) {
           const dts = Number(avRescaleQ2(clock, addressof(packet.timeBase), AV_MILLI_TIME_BASE_Q))
           replay.advance(dts)
-          if (dts > target) break
+          if (dts > target) {
+            break
+          }
         }
       }
       return replay
@@ -1466,7 +1552,9 @@ export default class DemuxPipeline extends Pipeline {
           if (task.captions) {
             task.captions.clear()
             task.captionReplay = replay ?? new CaptionReplay()
-            if (task.captionCarrier || replay) this.sendCaptions(task, replay?.restore(Number(timestamp)) ?? [], true)
+            if (task.captionCarrier || replay) {
+              this.sendCaptions(task, replay?.restore(Number(timestamp)) ?? [], true)
+            }
           }
           task.subtitleHistory?.clear()
           task.subtitleReplay.clear()
@@ -1491,7 +1579,9 @@ export default class DemuxPipeline extends Pipeline {
 
           while (true) {
             ret = await demux.readAVPacket(task.formatContext, avpacket)
-            if (ret >= 0) this.rememberSubtitle(task, avpacket)
+            if (ret >= 0) {
+              this.rememberSubtitle(task, avpacket)
+            }
             if (ret < 0 || task.cacheAVPackets.has(avpacket.streamIndex)) {
               break
             }
@@ -1512,7 +1602,9 @@ export default class DemuxPipeline extends Pipeline {
             }
             this.doAttachedPicture(task)
             task.loop.start()
-            if (task.formatContext.streams[streamIndex].codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE) return timestamp
+            if (task.formatContext.streams[streamIndex].codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE) {
+              return timestamp
+            }
             return avRescaleQ2(bigint.max(avpacket.pts, 0n), addressof(avpacket.timeBase), AV_MILLI_TIME_BASE_Q)
           }
           else {
@@ -1534,7 +1626,9 @@ export default class DemuxPipeline extends Pipeline {
         logger.info('seek before demux loop start')
 
         let ret = await demux.seek(task.formatContext, -1, timestamp, flags)
-        if (ret >= 0n) task.lastSubtitleSeek = timestamp
+        if (ret >= 0n) {
+          task.lastSubtitleSeek = timestamp
+        }
         if (ret < 0) {
           return ret
         }

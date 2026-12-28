@@ -596,7 +596,9 @@ export default class IMpegpsFormat extends IFormat {
         }
       }
       else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_VC1) {
-        if (probeVC1(stream, data)) avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+        if (probeVC1(stream, data)) {
+          avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
+        }
       }
       else if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_MLP
         || stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_TRUEHD

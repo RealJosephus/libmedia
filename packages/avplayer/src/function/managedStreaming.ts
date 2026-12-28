@@ -1,6 +1,8 @@
 /** Start the muxer once the source is open and the user agent requests media. */
-export function observeStreaming(source: MediaSource, openBuffers: () => void, start: () => void,
-  demandChanged: (enabled: boolean) => void) {
+export function observeStreaming(
+  source: MediaSource, openBuffers: () => void, start: () => void,
+  demandChanged: (enabled: boolean) => void
+) {
   const managed = 'streaming' in source && 'onstartstreaming' in source
   let demand = !managed || !!source.streaming, opened = false, started = false
   function startIfReady() {

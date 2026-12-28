@@ -47,5 +47,7 @@ export let HEAP_MAXIMUM: uint32 = HEAP_LIMITS[0]
 export function setHeapLimits(initial: uint32, maximum: uint32) {
   HEAP_INITIAL = initial
   HEAP_MAXIMUM = maximum
-  if (!defined(ENV_NODE)) ENV.CHEAP_HEAP_MAXIMUM = maximum
+  if (!defined(ENV_NODE)) {
+    ENV.CHEAP_HEAP_MAXIMUM = maximum
+  }
 }

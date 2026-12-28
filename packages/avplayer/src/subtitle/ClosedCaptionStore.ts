@@ -61,12 +61,16 @@ export class CaptionHistory {
         current = ++generation
       }
       const fresh = current !== version
-      if (fresh) index = this.head
+      if (fresh) {
+        index = this.head
+      }
       const from = index - this.head + this.offset
-      if (!fresh && from === this.entries.length) return null
+      if (!fresh && from === this.entries.length) {
+        return null
+      }
       const { format, number, wide, language } = this.service
       const packets = this.entries.slice(from, from + 128)
-        .map(item => ({ time: item.time, data: item.data.slice(), duration: 0 }))
+        .map((item) => ({ time: item.time, data: item.data.slice(), duration: 0 }))
       index += packets.length
       return {
         generation: current, format, language, packets, invalid: false, ended: false,
@@ -89,14 +93,24 @@ function blocks(data: Uint8Array) {
     const header = data[at++]
     let service = header >>> 5
     const length = header & 31
-    if (!header) continue
-    if (!length || !service) return
-    if (service === 7) {
-      if (at >= data.length) return
-      service = data[at++] & 63
-      if (service < 7) return
+    if (!header) {
+      continue
     }
-    if (at + length > data.length) return
+    if (!length || !service) {
+      return
+    }
+    if (service === 7) {
+      if (at >= data.length) {
+        return
+      }
+      service = data[at++] & 63
+      if (service < 7) {
+        return
+      }
+    }
+    if (at + length > data.length) {
+      return
+    }
     result.push({ service, commands: data.slice(at, at + length) })
     at += length
   }
@@ -116,12 +130,14 @@ export default class ClosedCaptionStore {
 
   reset() {
     this.inputs.clear()
-    this.tracks.forEach(track => track.clear())
+    this.tracks.forEach((track) => track.clear())
   }
 
   declare(service: CaptionService) {
     const { source, number, format } = service
-    if (!Number.isInteger(number) || number < 1 || number > (format === 'cea608' ? 4 : 63)) return
+    if (!Number.isInteger(number) || number < 1 || number > (format === 'cea608' ? 4 : 63)) {
+      return
+    }
     const key = source + '/' + format + '/' + number
     let track = this.tracks.get(key)
     if (!track) {
@@ -161,7 +177,9 @@ export default class ClosedCaptionStore {
       packet.bytes[packet.offset++] = b
     }
     const packet = input.packet
-    if (!packet || packet.offset !== packet.bytes.length) return
+    if (!packet || packet.offset !== packet.bytes.length) {
+      return
+    }
     input.packet = undefined
     const parsed = blocks(packet.bytes)
     if (!parsed) {
@@ -175,14 +193,20 @@ export default class ClosedCaptionStore {
   }
 
   push({ source, time, data }: CaptionFrame) {
-    if (!Number.isSafeInteger(time) || data.length % 3 || data.length > 65536) return
-    if (!this.inputs.has(source)) this.inputs.set(source, { channel: [1, 3], text: [false, false], xds: false })
+    if (!Number.isSafeInteger(time) || data.length % 3 || data.length > 65536) {
+      return
+    }
+    if (!this.inputs.has(source)) {
+      this.inputs.set(source, { channel: [1, 3], text: [false, false], xds: false })
+    }
     const input = this.inputs.get(source)
     const fields: number[][] = [[], []]
     for (let i = 0; i < data.length; i += 3) {
       const type = data[i] & 3, a = data[i + 1], b = data[i + 2]
       if (!(data[i] & 4)) {
-        if (type >= 2 && input.packet) this.lost(source, time, input)
+        if (type >= 2 && input.packet) {
+          this.lost(source, time, input)
+        }
         continue
       }
       if (type >= 2) {
@@ -192,26 +216,42 @@ export default class ClosedCaptionStore {
       // Keep padding, parity failures and XDS boundaries for the line-21
       // decoder. Only valid caption data may advertise a new CC channel.
       fields[type].push(a, b)
-      if (!odd(a) || !odd(b)) continue
+      if (!odd(a) || !odd(b)) {
+        continue
+      }
       const first = a & 127, second = b & 127
       if (first < 16) {
-        if (type && first) input.xds = first !== 15
+        if (type && first) {
+          input.xds = first !== 15
+        }
         continue
       }
       if (first < 32) {
-        if (second < 32) continue
-        if (type) input.xds = false
+        if (second < 32) {
+          continue
+        }
+        if (type) {
+          input.xds = false
+        }
         const command = ((first & 7) === 4 || (first & 7) === 5) && second < 48
         if (command) {
-          if (second === 0x2a || second === 0x2b) input.text[type] = true
-          else if ([0x20, 0x25, 0x26, 0x27, 0x29, 0x2f].includes(second)) input.text[type] = false
+          if (second === 0x2a || second === 0x2b) {
+            input.text[type] = true
+          }
+          else if ([0x20, 0x25, 0x26, 0x27, 0x29, 0x2f].includes(second)) {
+            input.text[type] = false
+          }
         }
         input.channel[type] = 1 + type * 2 + ((first >> 3) & 1)
       }
-      if (!input.text[type] && !(type && input.xds)) this.declare({ source, format: 'cea608', number: input.channel[type] })
+      if (!input.text[type] && !(type && input.xds)) {
+        this.declare({ source, format: 'cea608', number: input.channel[type] })
+      }
     }
     for (let field = 0; field < fields.length; field++) {
-      if (!fields[field].length) continue
+      if (!fields[field].length) {
+        continue
+      }
       const pairs = new Uint8Array(fields[field])
       for (let number = 1 + 2 * field; number <= 2 + 2 * field; number++) {
         this.tracks.get(source + '/cea608/' + number)?.append(time, pairs)

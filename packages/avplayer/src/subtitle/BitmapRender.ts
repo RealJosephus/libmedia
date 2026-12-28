@@ -65,22 +65,34 @@ export class BitmapRender implements Render {
 
   public clear(pts: bigint) {
     let next = this.active
-    while (this.pending.length && this.pending[0].pts <= pts) next = this.pending.shift()
-    if (next && (!next.rects.length || (next.duration > 0n && pts >= next.pts + next.duration))) next = undefined
+    while (this.pending.length && this.pending[0].pts <= pts) {
+      next = this.pending.shift()
+    }
+    if (next && (!next.rects.length || (next.duration > 0n && pts >= next.pts + next.duration))) {
+      next = undefined
+    }
     if (this.active !== next) {
       this.active = next
       this.context.clearRect(0, 0, this.canvas.width, this.canvas.height)
-      if (next) this.draw(next)
+      if (next) {
+        this.draw(next)
+      }
     }
     return !!this.pending.length || !!next && next.duration > 0n
   }
 
   private draw(frame: AVSubtitle) {
-    if (this.canvas.width !== frame.width) this.canvas.width = frame.width
-    if (this.canvas.height !== frame.height) this.canvas.height = frame.height
+    if (this.canvas.width !== frame.width) {
+      this.canvas.width = frame.width
+    }
+    if (this.canvas.height !== frame.height) {
+      this.canvas.height = frame.height
+    }
     for (const rect of frame.rects) {
       const { image, x, y, cropX, cropY, cropWidth, cropHeight } = rect
-      if (!image) continue
+      if (!image) {
+        continue
+      }
       // putImageData overwrites transparent pixels. Composite each clipped
       // object through source-over so overlapping windows remain visible.
       this.raster.width = cropWidth

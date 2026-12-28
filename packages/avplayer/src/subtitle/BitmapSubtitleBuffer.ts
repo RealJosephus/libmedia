@@ -31,7 +31,9 @@ export default class BitmapSubtitleBuffer {
   open(format: BitmapSubtitleType | DocumentSubtitleType, header?: Uint8Array) {
     this.format = format
     this.header = new Uint8Array(0)
-    if (header && header.length <= 1024 * 1024) this.header = new Uint8Array(header)
+    if (header && header.length <= 1024 * 1024) {
+      this.header = new Uint8Array(header)
+    }
     this.invalidHeader = !!header && header.length !== this.header.length
     this.reset()
   }
@@ -77,13 +79,19 @@ export default class BitmapSubtitleBuffer {
     const fresh = this.generation !== generation
     // Hide the previous generation immediately. Coalesce the new history
     // until the queue drains, handing off bounded chunks for long epochs.
-    if (!fresh && this.draining()) return null
-    if (!fresh && !this.packets.length && (this.reported || !(this.ended || this.invalid))) return null
+    if (!fresh && this.draining()) {
+      return null
+    }
+    if (!fresh && !this.packets.length && (this.reported || !(this.ended || this.invalid))) {
+      return null
+    }
     const packets = this.packets
     this.packets = []
     this.bytes = 0
     this.reported = this.ended || this.invalid
-    if (packets.length && !this.preroll) this.presented = true
+    if (packets.length && !this.preroll) {
+      this.presented = true
+    }
     return {
       generation: this.generation, format: this.format, packets, ended: this.ended, invalid: this.invalid,
       preroll: this.preroll,

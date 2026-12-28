@@ -202,11 +202,15 @@ export default class ADTS2RawFilter extends AVBSFilter {
       this.caches.push(item)
 
       i += info.aacFrameLength
-      if (lastDts !== NOPTS_VALUE_BIGINT) lastDts += duration
+      if (lastDts !== NOPTS_VALUE_BIGINT) {
+        lastDts += duration
+      }
 
       if (!firstGot && hasCache) {
         firstGot = true
-        if (packetDts !== NOPTS_VALUE_BIGINT) lastDts = packetDts
+        if (packetDts !== NOPTS_VALUE_BIGINT) {
+          lastDts = packetDts
+        }
       }
     }
     this.lastDts = 0n

@@ -64,7 +64,9 @@ function getFetchParams(info: FetchInfo) {
 }
 
 async function playlistWait(seconds: number, signal?: AbortSignal) {
-  if (signal?.aborted) return
+  if (signal?.aborted) {
+    return
+  }
   const wait = new Sleep(seconds)
   const cancel = () => wait.stop()
   signal?.addEventListener('abort', cancel, { once: true })
@@ -97,8 +99,12 @@ async function fetchMediaPlayList(url: string, info: FetchInfo, options: IOLoade
       return mediaPlayList
     }
     catch (error) {
-      if (signal?.aborted || error?.name === 'AbortError') return null
-      if (retryCount >= options.retryCount) throw error
+      if (signal?.aborted || error?.name === 'AbortError') {
+        return null
+      }
+      if (retryCount >= options.retryCount) {
+        throw error
+      }
       retryCount++
       logger.error(`failed fetch m3u8 file, retry(${retryCount}/${options.retryCount})`)
       await playlistWait(options.retryInterval, signal)
@@ -164,11 +170,10 @@ class MediaLoader {
 
     if (this.options.isLive) {
       const current = this.currentSegment
-      const matched = current ? mediaPlayList.segments.findIndex(segment =>
+      const matched = current ? mediaPlayList.segments.findIndex((segment) =>
         (current.programDateTime && segment.programDateTime?.getTime() === current.programDateTime.getTime())
         || (urlUtil.buildAbsoluteURL(mediaListUrl, segment.uri) === urlUtil.buildAbsoluteURL(this.mediaListUrl, current.uri)
-          && segment.byterange?.offset === current.byterange?.offset && segment.byterange?.length === current.byterange?.length)
-      ) : -1
+          && segment.byterange?.offset === current.byterange?.offset && segment.byterange?.length === current.byterange?.length)) : -1
       this.segmentIndex = matched + 1
       this.lastSequence = matched < 0 ? -1n : BigInt(mediaPlayList.segments[matched].mediaSequenceExact)
     }
@@ -221,7 +226,9 @@ class MediaLoader {
           }
         }
       }
-      if (segIndex > 0) this.lastSequence = BigInt(this.mediaPlayList.segments[segIndex - 1].mediaSequenceExact)
+      if (segIndex > 0) {
+        this.lastSequence = BigInt(this.mediaPlayList.segments[segIndex - 1].mediaSequenceExact)
+      }
       this.segmentIndex = segIndex
       this.minBuffer = cache
     }
@@ -270,7 +277,9 @@ class MediaLoader {
         this.keyMap.set(keyUrl, this.currentKey)
       }
       finally {
-        if (this.signal === controller) this.signal = null
+        if (this.signal === controller) {
+          this.signal = null
+        }
       }
     }
 
@@ -310,7 +319,9 @@ class MediaLoader {
   }
 
   public async read(buffer: Uint8ArrayInterface): Promise<number> {
-    if (this.aborted) return IOError.END
+    if (this.aborted) {
+      return IOError.END
+    }
     if (this.pendingBuffer) {
       let len = this.pendingBuffer.length
       buffer.set(this.pendingBuffer)
@@ -334,7 +345,7 @@ class MediaLoader {
     }
 
     if (this.options.isLive) {
-      this.segmentIndex = this.mediaPlayList.segments.findIndex(segment =>
+      this.segmentIndex = this.mediaPlayList.segments.findIndex((segment) =>
         segment.uri && BigInt(segment.mediaSequenceExact) > this.lastSequence)
       if (this.segmentIndex < 0) {
         if (this.mediaPlayList.endlist) {
@@ -364,8 +375,12 @@ class MediaLoader {
     }
     const segments = this.mediaPlayList.segments
     let segment = segments[this.segmentIndex]
-    while (segment && !segment.uri) segment = segments[++this.segmentIndex]
-    if (!segment) return IOError.END
+    while (segment && !segment.uri) {
+      segment = segments[++this.segmentIndex]
+    }
+    if (!segment) {
+      return IOError.END
+    }
 
     const init = initSectionId(segment)
     this.isInitLoader = init !== null && init !== this.loadedInit
@@ -376,10 +391,14 @@ class MediaLoader {
       throw new Error('An encrypted HLS initialization section requires an explicit IV')
     }
     await this.checkNeedDecrypt(resource.key, resource.uri, segment.mediaSequenceExact)
-    if (this.aborted) return IOError.END
+    if (this.aborted) {
+      return IOError.END
+    }
     this.loader = new FetchIOLoader({ ...this.options, disableSegment: true })
     await this.loader.open({ ...this.info, url }, range)
-    if (this.aborted) return IOError.END
+    if (this.aborted) {
+      return IOError.END
+    }
     this.loadedInit = init
     if (!this.isInitLoader) {
       this.currentSegment = segment
@@ -491,7 +510,9 @@ export default class HlsIOLoader extends IOLoader {
   private async fetchMasterPlayList() {
     try {
       const res = await fetch(this.info.url, getFetchParams(this.info))
-      if (!res.ok) throw new Error(`Playlist returned HTTP ${res.status}`)
+      if (!res.ok) {
+        throw new Error(`Playlist returned HTTP ${res.status}`)
+      }
       const text = await res.text()
 
       const playList: Playlist = hlsParser(text)
@@ -687,20 +708,28 @@ export default class HlsIOLoader extends IOLoader {
 
   public async openSubtitleChannel(key: string, index: number, language?: string, title?: string) {
     const group = this.masterPlaylist?.variants[this.mediaPlayListIndex]?.subtitles
-    if (!group || this.aborted || this.subtitleChannels.has(key) || this.openingSubtitles.has(key)) return false
+    if (!group || this.aborted || this.subtitleChannels.has(key) || this.openingSubtitles.has(key)) {
+      return false
+    }
     if (language || title) {
       const origin = this.masterPlaylist.variants[this.subtitleOriginIndex].subtitles
-      if (origin[index]?.language !== language || origin[index]?.name !== title) return false
+      if (origin[index]?.language !== language || origin[index]?.name !== title) {
+        return false
+      }
       index = subtitleRenditionIndex(origin, group, index)
     }
-    if (!group[index]?.uri) return false
+    if (!group[index]?.uri) {
+      return false
+    }
     const url = this.buildUrl(group[index].uri)
     const controller = new AbortController()
     this.openingSubtitles.set(key, controller)
     try {
       const list = await fetchMediaPlayList(url, this.info, this.options, controller.signal)
       if (!list?.segments?.length || controller.signal.aborted || this.aborted
-        || this.masterPlaylist.variants[this.mediaPlayListIndex]?.subtitles !== group) return false
+        || this.masterPlaylist.variants[this.mediaPlayListIndex]?.subtitles !== group) {
+        return false
+      }
       this.subtitleChannels.set(key, { index, loader: new MediaLoader(this.options, this.info, url, list) })
       return true
     }
@@ -717,11 +746,15 @@ export default class HlsIOLoader extends IOLoader {
     this.openingSubtitles.get(key)?.abort()
     const channel = this.subtitleChannels.get(key)
     this.subtitleChannels.delete(key)
-    if (channel) await channel.loader.abort()
+    if (channel) {
+      await channel.loader.abort()
+    }
   }
 
   private async subtitleLoader(key = '') {
-    if (!key && !this.subtitleChannels.has(key)) await this.openSubtitleChannel(key, this.subtitleSelectedIndex)
+    if (!key && !this.subtitleChannels.has(key)) {
+      await this.openSubtitleChannel(key, this.subtitleSelectedIndex)
+    }
     return this.subtitleChannels.get(key)?.loader
   }
 
@@ -770,8 +803,8 @@ export default class HlsIOLoader extends IOLoader {
 
   public async abort() {
     this.aborted = true
-    this.openingSubtitles.forEach(controller => controller.abort())
-    await Promise.all([...this.subtitleChannels.keys()].map(key => this.closeSubtitleChannel(key)))
+    this.openingSubtitles.forEach((controller) => controller.abort())
+    await Promise.all([...this.subtitleChannels.keys()].map((key) => this.closeSubtitleChannel(key)))
     for (let loader of this.loaders) {
       await loader[1].abort()
     }
@@ -848,8 +881,8 @@ export default class HlsIOLoader extends IOLoader {
   public getSubtitleList(): IOLoaderSubtitleStreamInfo {
     if (this.masterPlaylist) {
       const currentVariant = this.masterPlaylist.variants[this.mediaPlayListIndex]
-      const captions = currentVariant.closedCaptions.filter(entry => /^(?:CC[1-4]|SERVICE(?:[1-9]|[1-5][0-9]|6[0-3]))$/.test(entry.instreamId))
-        .map(entry => ({ id: entry.instreamId, language: entry.language, title: entry.name }))
+      const captions = currentVariant.closedCaptions.filter((entry) => /^(?:CC[1-4]|SERVICE(?:[1-9]|[1-5][0-9]|6[0-3]))$/.test(entry.instreamId))
+        .map((entry) => ({ id: entry.instreamId, language: entry.language, title: entry.name }))
       return {
         ...(captions.length ? { captions } : {}),
         list: currentVariant.subtitles.map((item) => {
@@ -886,23 +919,29 @@ export default class HlsIOLoader extends IOLoader {
         const updates: Array<() => void> = []
         const dependencies = [
           { audio: true, loader: this.loaders.get(AVMediaType.AVMEDIA_TYPE_AUDIO), index: this.audioSelectedIndex,
-            commit: (next: number) => { this.audioSelectedIndex = next } },
+            commit: (next: number) => {
+              this.audioSelectedIndex = next
+            } },
           ...[...this.subtitleChannels.entries()].map(([key, channel]) => ({
             audio: false, loader: channel.loader, index: channel.index, commit: (next: number) => {
               channel.index = next
-              if (!key) this.subtitleSelectedIndex = next
+              if (!key) {
+                this.subtitleSelectedIndex = next
+              }
             }
           }))
         ]
         for (const dependency of dependencies) {
           const { loader, audio } = dependency
-          if (!loader) continue
+          if (!loader) {
+            continue
+          }
           const kind = audio ? 'audio' : 'subtitles'
           const old = previous[kind][dependency.index]
           const group = currentVariant[kind]
           let next = subtitleRenditionIndex(previous[kind], group, dependency.index)
           if (next === -1 && old?.language && audio) {
-            next = group.findIndex(item => item.language === old.language)
+            next = group.findIndex((item) => item.language === old.language)
           }
           if (next === -1 || !group[next].uri) {
             throw new Error('Missing selected HLS track in new rendition')
@@ -948,15 +987,21 @@ export default class HlsIOLoader extends IOLoader {
 
   public async selectSubtitle(index: number) {
     const group = this.masterPlaylist?.variants[this.mediaPlayListIndex]?.subtitles
-    if (!group?.[index]?.uri) return -1
+    if (!group?.[index]?.uri) {
+      return -1
+    }
     const channel = this.subtitleChannels.get('')
     if (!channel) {
-      if (!await this.openSubtitleChannel('', index)) return -1
+      if (!await this.openSubtitleChannel('', index)) {
+        return -1
+      }
     }
     else if (channel.index !== index) {
       const mediaUrl = this.buildUrl(group[index].uri)
       const list = await fetchMediaPlayList(mediaUrl, this.info, this.options)
-      if (!list?.segments?.length || this.aborted || this.subtitleChannels.get('') !== channel) return -1
+      if (!list?.segments?.length || this.aborted || this.subtitleChannels.get('') !== channel) {
+        return -1
+      }
       channel.loader.setMediaPlayList(mediaUrl, list)
       channel.index = index
     }

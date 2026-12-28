@@ -7,10 +7,14 @@ export default async function readBlock(readLine: () => Promise<string>, atEnd: 
       line = await readLine()
     }
     catch (error) {
-      if (lines.length && atEnd()) break
+      if (lines.length && atEnd()) {
+        break
+      }
       throw error
     }
-    if (!line) break
+    if (!line) {
+      break
+    }
     if (/^\uFEFF?WEBVTT(?:[ \t]|$)/.test(line) && (!lines.length || onHeader)) {
       onHeader?.()
       break

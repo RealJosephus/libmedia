@@ -396,10 +396,12 @@ export function initMain() {
 
   if (SELF.CHeap?.Memory) {
     Memory = SELF.CHeap.Memory
-    if (SELF.CHeap.Config) config.setHeapLimits(SELF.CHeap.Config.HEAP_INITIAL, SELF.CHeap.Config.HEAP_MAXIMUM)
+    if (SELF.CHeap.Config) {
+      config.setHeapLimits(SELF.CHeap.Config.HEAP_INITIAL, SELF.CHeap.Config.HEAP_MAXIMUM)
+    }
   }
   else {
-    const reservation = reserveHeap(config.HEAP_INITIAL, config.HEAP_LIMITS, maximum => new WebAssembly.Memory({
+    const reservation = reserveHeap(config.HEAP_INITIAL, config.HEAP_LIMITS, (maximum) => new WebAssembly.Memory({
       initial: reinterpret_cast<size>(config.HEAP_INITIAL),
       maximum: reinterpret_cast<size>(maximum as uint32),
       shared: config.USE_THREADS,

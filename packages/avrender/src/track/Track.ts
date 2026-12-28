@@ -76,7 +76,9 @@ export default class Track {
   public onBufferEvicted?: (removed: TimeRanges) => void
   private readonly bufferedChange = (event: Event) => {
     const removed = (event as Event & { removedRanges: TimeRanges }).removedRanges
-    if (removed?.length) this.onBufferEvicted?.(removed)
+    if (removed?.length) {
+      this.onBufferEvicted?.(removed)
+    }
   }
 
   constructor(options: TrackOptions = {}) {
@@ -100,7 +102,9 @@ export default class Track {
     this.sourceBuffer.onupdateend = () => {
       // abort() queues updateend. A seek may already have started a remove or
       // append by the time that old event arrives. Only drain an idle buffer.
-      if (this.sourceBuffer !== sourceBuffer || sourceBuffer.updating) return
+      if (this.sourceBuffer !== sourceBuffer || sourceBuffer.updating) {
+        return
+      }
       if (this.paddingCallback) {
         this.paddingCallback()
         this.paddingCallback = null
@@ -161,7 +165,9 @@ export default class Track {
             // A worker can lose its attachment between checking readyState and appending.
             this.updating = false
             operator.callback?.()
-            for (const queued of this.operatorQueue.splice(0)) queued.callback?.()
+            for (const queued of this.operatorQueue.splice(0)) {
+              queued.callback?.()
+            }
           }
           else {
             throw error
@@ -203,8 +209,12 @@ export default class Track {
         this.sourceBuffer.mode = operator.mode
         this.sourceBuffer.timestampOffset = 0
         // changeType is synchronous and does not dispatch updateend.
-        if (this.operatorQueue.length) this.enqueue()
-        else this.updating = false
+        if (this.operatorQueue.length) {
+          this.enqueue()
+        }
+        else {
+          this.updating = false
+        }
       }
     }
   }
@@ -360,7 +370,9 @@ export default class Track {
     }
     catch (error) {
       // Reading buffered on a detached SourceBuffer throws before sourceclose arrives.
-      if (error instanceof DOMException && error.name === 'InvalidStateError') return null
+      if (error instanceof DOMException && error.name === 'InvalidStateError') {
+        return null
+      }
       throw error
     }
   }

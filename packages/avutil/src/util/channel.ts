@@ -43,7 +43,9 @@ export function unInitChannelLayout(channelLayout: pointer<AVChannelLayout>) {
 }
 
 export function copyChannelLayout(dst: pointer<AVChannelLayout>, src: pointer<AVChannelLayout>) {
-  if (dst === src) return
+  if (dst === src) {
+    return
+  }
   unInitChannelLayout(dst)
   memcpy(dst, src, sizeof(accessof(src)))
   if (src.order === AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM && src.u.map) {
@@ -54,12 +56,22 @@ export function copyChannelLayout(dst: pointer<AVChannelLayout>, src: pointer<AV
 }
 
 export function sameChannelLayout(a: pointer<AVChannelLayout>, b: pointer<AVChannelLayout>) {
-  if (a === b) return true
-  if (!a || !b || a.order !== b.order || a.nbChannels !== b.nbChannels) return false
-  if (a.order === AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC) return true
-  if (a.order !== AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM) return a.u.mask === b.u.mask
+  if (a === b) {
+    return true
+  }
+  if (!a || !b || a.order !== b.order || a.nbChannels !== b.nbChannels) {
+    return false
+  }
+  if (a.order === AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC) {
+    return true
+  }
+  if (a.order !== AVChannelOrder.AV_CHANNEL_ORDER_CUSTOM) {
+    return a.u.mask === b.u.mask
+  }
   for (let i = 0; i < a.nbChannels; i++) {
-    if (a.u.map[i].id !== b.u.map[i].id) return false
+    if (a.u.map[i].id !== b.u.map[i].id) {
+      return false
+    }
   }
   return true
 }

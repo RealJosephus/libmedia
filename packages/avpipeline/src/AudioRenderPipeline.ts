@@ -199,7 +199,9 @@ export default class AudioRenderPipeline extends Pipeline {
   }
 
   private readFrame(task: SelfTask, clocked = false) {
-    if (task.frameReader) return task.frameReader.read(clocked)
+    if (task.frameReader) {
+      return task.frameReader.read(clocked)
+    }
     return task.leftIPCPort.request<pointer<AVFrameRef>>('pull')
   }
 
@@ -215,8 +217,8 @@ export default class AudioRenderPipeline extends Pipeline {
       leftIPCPort,
       frameReader: options.trackOutputClock && cheapConfig.USE_THREADS
         ? new AudioFrameReader<pointer<AVFrameRef>>(
-          clocked => leftIPCPort.request('pull', clocked ? { clocked: true } : undefined),
-          () => leftIPCPort.request('cancelPull'), frame => avframePool.release(frame), IOError.AGAIN as pointer<AVFrameRef>
+          (clocked) => leftIPCPort.request('pull', clocked ? { clocked: true } : undefined),
+          () => leftIPCPort.request('cancelPull'), (frame) => avframePool.release(frame), IOError.AGAIN as pointer<AVFrameRef>
         ) : undefined,
       rightIPCPort,
       controlIPCPort,
@@ -568,10 +570,14 @@ export default class AudioRenderPipeline extends Pipeline {
             if (len) {
               if (task.trackOutputClock && clockSamples === receive && task.waitPCMBuffer.timestamp !== NOPTS_VALUE_BIGINT) {
                 const start = task.waitPCMBuffer.timestamp + BigInt(Math.round(task.waitPCMBufferPos * 1000000 / task.playSampleRate))
-                if (receive === 0) pcmBuffer.timestamp = start
+                if (receive === 0) {
+                  pcmBuffer.timestamp = start
+                }
                 const expected = pcmBuffer.timestamp + BigInt(Math.round(receive * 1000000 / task.playSampleRate))
                 // Matroska timestamps can be rounded to milliseconds.
-                if (bigint.abs(start - expected) <= 1500n) clockSamples += len
+                if (bigint.abs(start - expected) <= 1500n) {
+                  clockSamples += len
+                }
               }
               for (let i = 0; i < task.playChannels; i++) {
                 memcpy(
@@ -916,8 +922,10 @@ export default class AudioRenderPipeline extends Pipeline {
         )
 
         const skip = audioFrame.pts === NOPTS_VALUE_BIGINT ? audioFrame.nbSamples
-          : samplesBeforeSeek(audioFrame.pts, audioFrame.timeBase.num, audioFrame.timeBase.den,
-            audioFrame.sampleRate, audioFrame.nbSamples, timestamp)
+          : samplesBeforeSeek(
+            audioFrame.pts, audioFrame.timeBase.num, audioFrame.timeBase.den,
+            audioFrame.sampleRate, audioFrame.nbSamples, timestamp
+          )
         if (skip < audioFrame.nbSamples) {
           if (skip > 0) {
             // Keep the owning AVBufferRef intact. Adjust only this frame's
@@ -933,7 +941,9 @@ export default class AudioRenderPipeline extends Pipeline {
             for (let i = 0; i < (planar ? channels : 1); i++) {
               const start = reinterpret_cast<pointer<uint8>>(audioFrame.extendedData[i] + bytes)
               audioFrame.extendedData[i] = start
-              if (i < AV_NUM_DATA_POINTERS) audioFrame.data[i] = start
+              if (i < AV_NUM_DATA_POINTERS) {
+                audioFrame.data[i] = start
+              }
             }
             audioFrame.nbSamples -= skip
             audioFrame.pts = avRescaleQ2(audioFrame.pts, addressof(audioFrame.timeBase), AV_TIME_BASE_Q)
@@ -1084,7 +1094,9 @@ export default class AudioRenderPipeline extends Pipeline {
     const audioFrame = padding || await this.readFrame(task)
 
     if (!task.fakePlay || task.pausing || task.seeking || task.stopping || audioFrame === IOError.AGAIN) {
-      if (audioFrame > 0) task.avframePool.release(audioFrame)
+      if (audioFrame > 0) {
+        task.avframePool.release(audioFrame)
+      }
       return
     }
 

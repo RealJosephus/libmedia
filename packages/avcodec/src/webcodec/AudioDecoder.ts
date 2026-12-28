@@ -63,7 +63,7 @@ export default class WebAudioDecoder {
 
   private output(frame: AudioData) {
     if (this.options.onReceiveAudioData) {
-      this.padding.apply(frame, audio => this.options.onReceiveAudioData(audio))
+      this.padding.apply(frame, (audio) => this.options.onReceiveAudioData(audio))
     }
     else {
       frame.close()
@@ -174,8 +174,10 @@ export default class WebAudioDecoder {
       this.decoder!.decode(audioChunk)
       const skip = getAVPacketSideData(avpacket, AVPacketSideDataType.AV_PKT_DATA_SKIP_SAMPLES)
       if (skip && skip.size >= 8) {
-        this.padding.add(audioChunk.timestamp, audioChunk.duration, this.parameters.sampleRate,
-          intread.rl32(skip.data) >>> 0, intread.rl32(skip.data + 4) >>> 0)
+        this.padding.add(
+          audioChunk.timestamp, audioChunk.duration, this.parameters.sampleRate,
+          intread.rl32(skip.data) >>> 0, intread.rl32(skip.data + 4) >>> 0
+        )
       }
     }
     catch (error) {

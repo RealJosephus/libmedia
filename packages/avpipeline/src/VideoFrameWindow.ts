@@ -4,17 +4,33 @@ export class VideoFrameWindow {
   private submitted = 0
   private listeners = new Set<() => void>()
 
-  canSubmit(cached: number) { return this.held + this.submitted + cached < 3 }
-  submit() { this.submitted++ }
-  receive() { this.submitted = Math.max(0, this.submitted - 1); this.wake() }
-  reset() { this.submitted = 0; this.wake() }
+  canSubmit(cached: number) {
+    return this.held + this.submitted + cached < 3
+  }
+  submit() {
+    this.submitted++
+  }
+  receive() {
+    this.submitted = Math.max(0, this.submitted - 1); this.wake()
+  }
+  reset() {
+    this.submitted = 0; this.wake()
+  }
 
-  private wake() { for (const listener of this.listeners) listener() }
+  private wake() {
+    for (const listener of this.listeners) {
+      listener()
+    }
+  }
 
   wait(): Promise<boolean> {
-    return new Promise(resolve => {
-      const progress = () => { clearTimeout(timer); this.listeners.delete(progress); resolve(true) }
-      const timer = setTimeout(() => { this.listeners.delete(progress); resolve(false) }, 1500)
+    return new Promise((resolve) => {
+      const progress = () => {
+        clearTimeout(timer); this.listeners.delete(progress); resolve(true)
+      }
+      const timer = setTimeout(() => {
+        this.listeners.delete(progress); resolve(false)
+      }, 1500)
       this.listeners.add(progress)
     })
   }

@@ -40,8 +40,12 @@ import { base32, string } from '@libmedia/common'
 import * as naluUtil from '../util/nalu'
 
 export function requiresWasmVideoDecoder(codecpar: pointer<AVCodecParameters>) {
-  if (codecpar.codecId !== AVCodecID.AV_CODEC_ID_H264) return false
-  if ((codecpar.profile & 0xff) === H264Profile.kHigh10) return true
+  if (codecpar.codecId !== AVCodecID.AV_CODEC_ID_H264) {
+    return false
+  }
+  if ((codecpar.profile & 0xff) === H264Profile.kHigh10) {
+    return true
+  }
   return !!codecpar.extradata && codecpar.extradataSize >= 4 && codecpar.extradata[0] === 1
     && codecpar.extradata[1] === H264Profile.kHigh10
 }
@@ -64,11 +68,15 @@ export default function getVideoCodec(codecpar: pointer<AVCodecParameters>, extr
      * url: https://developer.mozilla.org/en-US/docs/Web/Media/Formats/codecs_parameter#iso_base_media_file_format_mp4_quicktime_and_3gp
      */
 
-    if (extradata && naluUtil.isAnnexb(extradata)) extradata = annexbExtradata2AvccExtradata(extradata)
+    if (extradata && naluUtil.isAnnexb(extradata)) {
+      extradata = annexbExtradata2AvccExtradata(extradata)
+    }
     codec = avcCodecString(entry, profile, level, extradata)
   }
   else if (codecId === AVCodecID.AV_CODEC_ID_HEVC) {
-    if (extradata && naluUtil.isAnnexb(extradata)) extradata = hevc.annexbExtradata2AvccExtradata(extradata)
+    if (extradata && naluUtil.isAnnexb(extradata)) {
+      extradata = hevc.annexbExtradata2AvccExtradata(extradata)
+    }
     codec = hevcCodecString(entry, profile, level, extradata)
   }
   else if (codecId === AVCodecID.AV_CODEC_ID_VVC) {

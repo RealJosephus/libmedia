@@ -9,8 +9,10 @@ export default class AudioFrameReader<T extends number | bigint> {
   private readonly release: (frame: T) => void
   private readonly interrupted: T
 
-  constructor(pull: (clocked: boolean) => Promise<T | T[]>, cancel: () => Promise<unknown>,
-    release: (frame: T) => void, interrupted: T) {
+  constructor(
+    pull: (clocked: boolean) => Promise<T | T[]>, cancel: () => Promise<unknown>,
+    release: (frame: T) => void, interrupted: T
+  ) {
     this.pull = pull
     this.cancel = cancel
     this.release = release
@@ -20,13 +22,21 @@ export default class AudioFrameReader<T extends number | bigint> {
   async read(clocked: boolean): Promise<T> {
     const generation = this.generation
     while (!this.closed && generation === this.generation) {
-      if (this.frames.length) return this.frames.shift()!
+      if (this.frames.length) {
+        return this.frames.shift()!
+      }
       if (!this.pending) {
-        this.pending = this.pull(clocked).then(result => {
+        this.pending = this.pull(clocked).then((result) => {
           const frames = Array.isArray(result) ? result : [result]
-          if (generation === this.generation) this.frames = frames
-          else this.discard(frames)
-        }).finally(() => { this.pending = undefined })
+          if (generation === this.generation) {
+            this.frames = frames
+          }
+          else {
+            this.discard(frames)
+          }
+        }).finally(() => {
+          this.pending = undefined
+        })
       }
       await this.pending
     }
@@ -34,15 +44,23 @@ export default class AudioFrameReader<T extends number | bigint> {
   }
 
   private discard(frames: T[]) {
-    for (const frame of frames) if (frame > 0) this.release(frame)
+    for (const frame of frames) {
+      if (frame > 0) {
+        this.release(frame)
+      }
+    }
   }
 
   async reset(close = false) {
     this.generation++
-    if (close) this.closed = true
+    if (close) {
+      this.closed = true
+    }
     this.discard(this.frames)
     this.frames = []
     const pending = this.pending
-    if (pending) await Promise.all([this.cancel(), pending])
+    if (pending) {
+      await Promise.all([this.cancel(), pending])
+    }
   }
 }

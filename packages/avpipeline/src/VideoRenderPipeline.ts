@@ -274,7 +274,9 @@ export default class VideoRenderPipeline extends Pipeline {
     let heldVideoFrames = 0
     if (task.limitVideoFrames) {
       for (const held of new Set([task.backFrame, task.frontFrame, task.renderFrame])) {
-        if (held && !isPointer(held) && held.codedWidth) heldVideoFrames += isAlphaVideoFrame(held) ? 2 : 1
+        if (held && !isPointer(held) && held.codedWidth) {
+          heldVideoFrames += isAlphaVideoFrame(held) ? 2 : 1
+        }
       }
     }
     const frame = await task.leftIPCPort.request<pointer<AVFrameRef> | VideoFrame | { ref: VideoFrame, alpha?: VideoFrame, realColorSpace?: VideoColorSpaceInit }>('pull', { heldVideoFrames })

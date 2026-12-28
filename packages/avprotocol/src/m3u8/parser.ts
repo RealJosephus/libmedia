@@ -90,10 +90,14 @@ function parseEXTINF(param: string) {
 
 function parseBYTERANGE(param: string): Byterange {
   const parts = /^(\d+)(?:@(\d+))?$/.exec(param)
-  if (!parts) throw new RangeError('Invalid HLS byte range')
+  if (!parts) {
+    throw new RangeError('Invalid HLS byte range')
+  }
   const length = Number(parts[1])
   const offset = parts[2] === undefined ? -1 : Number(parts[2])
-  if (length <= 0 || !Number.isSafeInteger(length) || !Number.isSafeInteger(offset)) throw new RangeError('Invalid HLS byte range')
+  if (length <= 0 || !Number.isSafeInteger(length) || !Number.isSafeInteger(offset)) {
+    throw new RangeError('Invalid HLS byte range')
+  }
   return { length, offset }
 }
 

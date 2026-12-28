@@ -235,7 +235,9 @@ export default class WebVideoDecoder {
       }, this.extradata)
     }
 
-    if (requiresWasmVideoDecoder(this.parameters)) return errorType.CODEC_NOT_SUPPORT
+    if (requiresWasmVideoDecoder(this.parameters)) {
+      return errorType.CODEC_NOT_SUPPORT
+    }
     this.decoder!.reset()
 
     const config: VideoDecoderConfig = {
@@ -283,7 +285,9 @@ export default class WebVideoDecoder {
   }
 
   public async open(parameters: pointer<AVCodecParameters>): Promise<int32> {
-    if (requiresWasmVideoDecoder(parameters)) return errorType.CODEC_NOT_SUPPORT
+    if (requiresWasmVideoDecoder(parameters)) {
+      return errorType.CODEC_NOT_SUPPORT
+    }
     this.currentError = null
     this.extradata = undefined
     if (parameters.extradata !== nullptr) {
@@ -353,11 +357,19 @@ export default class WebVideoDecoder {
     }
 
     const decoder = new VideoDecoder({
-      output: frame => {
-        if (this.decoder === decoder) this.output(frame, decoder)
-        else frame.close()
+      output: (frame) => {
+        if (this.decoder === decoder) {
+          this.output(frame, decoder)
+        }
+        else {
+          frame.close()
+        }
       },
-      error: error => { if (this.decoder === decoder) this.error(error) }
+      error: (error) => {
+        if (this.decoder === decoder) {
+          this.error(error)
+        }
+      }
     })
     this.decoder = decoder
 
@@ -372,11 +384,19 @@ export default class WebVideoDecoder {
       && this.options.alpha === 'keep'
     ) {
       const alphaDecoder = new VideoDecoder({
-        output: frame => {
-          if (this.alphaDecoder === alphaDecoder) this.outputAlpha(frame)
-          else frame.close()
+        output: (frame) => {
+          if (this.alphaDecoder === alphaDecoder) {
+            this.outputAlpha(frame)
+          }
+          else {
+            frame.close()
+          }
         },
-        error: error => { if (this.alphaDecoder === alphaDecoder) this.errorAlpha(error) }
+        error: (error) => {
+          if (this.alphaDecoder === alphaDecoder) {
+            this.errorAlpha(error)
+          }
+        }
       })
       this.alphaDecoder = alphaDecoder
       this.alphaDecoder.reset()
@@ -611,7 +631,9 @@ export default class WebVideoDecoder {
   }
 
   static async isSupported(parameters: pointer<AVCodecParameters>, enableHardwareAcceleration: boolean) {
-    if (requiresWasmVideoDecoder(parameters)) return false
+    if (requiresWasmVideoDecoder(parameters)) {
+      return false
+    }
     let extradata: Uint8Array | undefined
     if (parameters.extradata !== nullptr) {
       extradata = mapUint8Array(parameters.extradata, reinterpret_cast<size>(parameters.extradataSize)).slice()

@@ -5,7 +5,9 @@ export default class AudioPadding {
   private intervals: { start: number, end: number }[] = []
 
   public add(timestamp: number, duration: number, rate: number, start: number, end: number) {
-    if (timestamp === -1 || !rate || duration <= 0) return
+    if (timestamp === -1 || !rate || duration <= 0) {
+      return
+    }
     const limit = timestamp + duration
     if (start) {
       this.intervals.push({ start: timestamp, end: Math.min(limit, timestamp + start * 1e6 / rate) })
@@ -29,7 +31,9 @@ export default class AudioPadding {
     let offset = 0
     const copy = (stop: number) => {
       const frameCount = stop - offset
-      if (frameCount <= 0) return
+      if (frameCount <= 0) {
+        return
+      }
       const planes = format.endsWith('-planar') ? numberOfChannels : 1
       const options = { frameOffset: offset, frameCount, planeIndex: 0 }
       const stride = frame.allocationSize(options)
@@ -47,13 +51,17 @@ export default class AudioPadding {
       while (this.intervals.length) {
         const { start, end } = this.intervals[0]
         const first = sample(start)
-        if (first >= numberOfFrames) break
+        if (first >= numberOfFrames) {
+          break
+        }
         const after = sample(end)
         if (after > 0) {
           copy(first)
           offset = Math.max(offset, after)
         }
-        if (after > numberOfFrames) break
+        if (after > numberOfFrames) {
+          break
+        }
         this.intervals.shift()
       }
       if (!offset) {
@@ -63,7 +71,9 @@ export default class AudioPadding {
       copy(numberOfFrames)
     }
     finally {
-      if (offset) frame.close()
+      if (offset) {
+        frame.close()
+      }
     }
   }
 }

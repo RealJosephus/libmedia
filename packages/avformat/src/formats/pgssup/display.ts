@@ -34,7 +34,9 @@ type Anchor = { pos: bigint, pts: bigint }
 function unwrap(value: number, anchor?: bigint) {
   // The first PTS may already be in the upper half of the 32-bit clock.
   // Subsequent timestamps use a signed delta, including DTS before wrap.
-  if (anchor == null) return BigInt(value)
+  if (anchor == null) {
+    return BigInt(value)
+  }
   return anchor + BigInt((value - Number(anchor & 0xffffffffn)) | 0)
 }
 
@@ -51,32 +53,46 @@ export async function readSupDisplay(reader: Reader, lastPts?: bigint, scan = fa
   let pts: bigint, dts: bigint, key = false
   for (let count = 0; count < 8192; count++) {
     const header = await reader.readBuffer(13)
-    if (header[0] !== 0x50 || header[1] !== 0x47) return
+    if (header[0] !== 0x50 || header[1] !== 0x47) {
+      return
+    }
     const type = header[10]
     const size = header[11] * 256 + header[12]
     length += size + 3
-    if (length > MAX_BYTES) return
+    if (length > MAX_BYTES) {
+      return
+    }
     if (!count) {
-      if (!isSupHeader(header)) return
+      if (!isSupHeader(header)) {
+        return
+      }
       const clock = new DataView(header.buffer, header.byteOffset + 2, 8)
       pts = unwrap(clock.getUint32(0), lastPts)
       const decode = clock.getUint32(4)
       dts = decode ? unwrap(decode, pts) : pts
     }
-    else if (type !== 0x14 && type !== 0x15 && type !== 0x17 && type !== 0x80) return
-    if (type === 0x80 && size !== 0) return
+    else if (type !== 0x14 && type !== 0x15 && type !== 0x17 && type !== 0x80) {
+      return
+    }
+    if (type === 0x80 && size !== 0) {
+      return
+    }
     if (scan) {
       if (!count) {
         key = !!((await reader.readBuffer(8))[7] & 0xc0)
         await reader.skip(size - 8)
       }
-      else if (size) await reader.skip(size)
+      else if (size) {
+        await reader.skip(size)
+      }
     }
     else {
       buffers.push(header.subarray(10))
       if (size) {
         const payload = await reader.readBuffer(size)
-        if (!count) key = !!(payload[7] & 0xc0)
+        if (!count) {
+          key = !!(payload[7] & 0xc0)
+        }
         buffers.push(payload)
       }
     }
@@ -98,12 +114,16 @@ export async function readSupDisplay(reader: Reader, lastPts?: bigint, scan = fa
 export class SupIndex {
   private points: Anchor[] = []
 
-  async locate(reader: Reader, size: bigint, target: bigint, byByte: boolean, samples: readonly Anchor[],
-    atEnd?: () => boolean) {
+  async locate(
+    reader: Reader, size: bigint, target: bigint, byByte: boolean, samples: readonly Anchor[],
+    atEnd?: () => boolean
+  ) {
     let point: Anchor = { pos: 0n, pts: 0n }
     for (const list of [samples, this.points]) {
       for (const sample of list) {
-        if ((byByte ? sample.pos : sample.pts) <= target && sample.pos >= point.pos) point = sample
+        if ((byByte ? sample.pos : sample.pts) <= target && sample.pos >= point.pos) {
+          point = sample
+        }
       }
     }
     await reader.seek(point.pos)
@@ -115,17 +135,27 @@ export class SupIndex {
         display = await readSupDisplay(reader, last, true)
       }
       catch (error) {
-        if (size <= 0n && reader.getPos() === start && atEnd?.()) break
+        if (size <= 0n && reader.getPos() === start && atEnd?.()) {
+          break
+        }
         throw error
       }
-      if (!display) return
+      if (!display) {
+        return
+      }
       const { pts, pos, key } = display
       if (key && this.points.length < 65536 && (!this.points.length || pts - this.points[this.points.length - 1].pts >= 90000n)) {
         this.points.push({ pts, pos })
       }
-      if (byByte && pos >= target) return { pts, pos }
-      if (!byByte && pts > target) break
-      if (key) point = { pts, pos }
+      if (byByte && pos >= target) {
+        return { pts, pos }
+      }
+      if (!byByte && pts > target) {
+        break
+      }
+      if (key) {
+        point = { pts, pos }
+      }
       last = pts
     }
     return point

@@ -59,7 +59,9 @@ export default class WebVttDecoder extends Decoder {
 
   public sendAVPacket(avpacket: pointer<AVPacket>): int32 {
     const context = text.decode(getAVPacketData(avpacket))
-    if (!context || context === '\0') return 0
+    if (!context || context === '\0') {
+      return 0
+    }
     const sideText = (type: AVPacketSideDataType) => {
       const field = getAVPacketSideData(avpacket, type)
       return field ? text.decode(mapUint8Array(field.data, field.size)) : undefined
@@ -83,7 +85,9 @@ export default class WebVttDecoder extends Decoder {
       visible += context.slice(at, match.index)
       at = timestamps.lastIndex
       const pts = time.hhColonDDColonSSDotMill2Int64(match[1])
-      if (pts <= startPts || pts >= endPts) continue
+      if (pts <= startPts || pts >= endPts) {
+        continue
+      }
       push(pts)
       startPts = pts
     }

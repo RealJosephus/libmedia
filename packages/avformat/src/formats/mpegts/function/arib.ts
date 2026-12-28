@@ -2,16 +2,26 @@ type Descriptor = { tag: number, buffer?: Uint8Array }
 
 /** Private data is not unique to captions. Both ARIB descriptors must agree. */
 export function aribCaptionProfile(streamType: number, descriptors: readonly Descriptor[]) {
-  if (streamType !== 0x06) return
+  if (streamType !== 0x06) {
+    return
+  }
   let component = -1
   let tag = -1
   for (const descriptor of descriptors) {
     const data = descriptor.buffer
-    if (descriptor.tag === 0x52 && data?.length) tag = data[0]
-    if (descriptor.tag === 0xfd && data && data.length >= 2) component = data[0] * 256 + data[1]
+    if (descriptor.tag === 0x52 && data?.length) {
+      tag = data[0]
+    }
+    if (descriptor.tag === 0xfd && data && data.length >= 2) {
+      component = data[0] * 256 + data[1]
+    }
   }
-  if (component === 0x0008 && tag >= 0x30 && tag <= 0x37) return 0
-  if (component === 0x0012 && tag === 0x87) return 1
+  if (component === 0x0008 && tag >= 0x30 && tag <= 0x37) {
+    return 0
+  }
+  if (component === 0x0012 && tag === 0x87) {
+    return 1
+  }
 }
 
 export type CaptionLanguage = { tag: number, language: string }
@@ -23,7 +33,9 @@ function checksum(data: Uint8Array) {
   let crc = 0
   for (const byte of data) {
     crc ^= byte << 8
-    for (let bit = 0; bit < 8; bit++) crc = (crc << 1 ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc << 1 ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff
+    }
   }
   return crc
 }
@@ -31,19 +43,29 @@ function checksum(data: Uint8Array) {
 function management(data: Uint8Array) {
   let at = data[0] >> 6 === 2 ? 6 : 1
   const count = data[at++]
-  if (!count || count > 8) return
+  if (!count || count > 8) {
+    return
+  }
   const languages: CaptionLanguage[] = []
   for (let i = 0; i < count; i++) {
     const tag = data[at] >> 5
     const mode = data[at++] & 15
-    if (mode >= 12 && mode <= 14) at++
-    if (at + 4 > data.length || languages.some(item => item.tag === tag)) return
+    if (mode >= 12 && mode <= 14) {
+      at++
+    }
+    if (at + 4 > data.length || languages.some((item) => item.tag === tag)) {
+      return
+    }
     const language = String.fromCharCode(data[at], data[at + 1], data[at + 2]).toLowerCase()
-    if (!/^[a-z]{3}$/.test(language)) return
+    if (!/^[a-z]{3}$/.test(language)) {
+      return
+    }
     languages.push({ tag, language })
     at += 4
   }
-  if (at + 3 > data.length || at + 3 + data[at] * 65536 + data[at + 1] * 256 + data[at + 2] !== data.length) return
+  if (at + 3 > data.length || at + 3 + data[at] * 65536 + data[at + 1] * 256 + data[at + 2] !== data.length) {
+    return
+  }
   return languages
 }
 
@@ -67,7 +89,9 @@ export class AribCaptionAssembler {
 
   read(payload: Uint8Array, timing: Timing): CaptionGroup[] {
     const groups: CaptionGroup[] = []
-    if (payload[0] !== 0x80 || payload[1] !== 0xff || payload.length < 3) return groups
+    if (payload[0] !== 0x80 || payload[1] !== 0xff || payload.length < 3) {
+      return groups
+    }
     let at = 3 + (payload[2] & 15)
     while (at + 7 <= payload.length) {
       const id = payload[at]
@@ -82,7 +106,9 @@ export class AribCaptionAssembler {
         this.discard(id)
         continue
       }
-      if (!link) this.discard(id)
+      if (!link) {
+        this.discard(id)
+      }
       let data = part
       let body = part.subarray(5, -2)
       let { pts, dts, pos } = timing
@@ -97,7 +123,9 @@ export class AribCaptionAssembler {
         group.parts.push(part.slice())
         group.bytes += part.length
         this.bytes += part.length
-        if (link !== last) continue
+        if (link !== last) {
+          continue
+        }
         this.discard(id)
         pts = group.pts
         dts = group.dts
@@ -114,9 +142,13 @@ export class AribCaptionAssembler {
       }
       if (tag === -1) {
         const languages = management(body)
-        if (languages) groups.push({ data, tag, pts, dts, pos, languages })
+        if (languages) {
+          groups.push({ data, tag, pts, dts, pos, languages })
+        }
       }
-      else groups.push({ data, tag, pts, dts, pos })
+      else {
+        groups.push({ data, tag, pts, dts, pos })
+      }
     }
     return groups
   }

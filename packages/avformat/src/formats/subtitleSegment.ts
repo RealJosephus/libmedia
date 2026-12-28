@@ -6,8 +6,12 @@ type Clock = ReturnType<NonNullable<AVIFormatContext['subtitleSegmentAt']>>
  * without LF must never absorb the WEBVTT header of the following segment. */
 export async function subtitleLine(context: AVIFormatContext, atEnd: () => boolean) {
   const reader = context.ioReader
-  if (!context.subtitleSegmentAt) return reader.readLine()
-  if (!reader.remainingLength()) await reader.flush(1)
+  if (!context.subtitleSegmentAt) {
+    return reader.readLine()
+  }
+  if (!reader.remainingLength()) {
+    await reader.flush(1)
+  }
   const segment = context.subtitleSegmentAt(reader.getPos())
   const decoder = new TextDecoder()
   let text = ''
@@ -18,19 +22,29 @@ export async function subtitleLine(context: AVIFormatContext, atEnd: () => boole
         await reader.flush(1)
       }
       catch (error) {
-        if (atEnd() && bytes > 0) return text + decoder.decode()
+        if (atEnd() && bytes > 0) {
+          return text + decoder.decode()
+        }
         throw error
       }
     }
     const limit = segment?.until != null ? Math.min(reader.remainingLength(), Number(segment.until - reader.getPos())) : reader.remainingLength()
-    if (limit <= 0) return text + decoder.decode()
+    if (limit <= 0) {
+      return text + decoder.decode()
+    }
     const buffer = reader.getBuffer()
     const at = reader.getPointer()
     let count = 0
-    while (count < limit && buffer[at + count] !== 10 && buffer[at + count] !== 13) count++
+    while (count < limit && buffer[at + count] !== 10 && buffer[at + count] !== 13) {
+      count++
+    }
     bytes += count
-    if (bytes > 4 * 1024 * 1024) throw Error('Oversized subtitle line')
-    if (count) text += decoder.decode(await reader.readBuffer(count), { stream: true })
+    if (bytes > 4 * 1024 * 1024) {
+      throw Error('Oversized subtitle line')
+    }
+    if (count) {
+      text += decoder.decode(await reader.readBuffer(count), { stream: true })
+    }
     if (count < limit) {
       const cr = await reader.readUint8() === 13
       if (cr) {
@@ -41,7 +55,9 @@ export async function subtitleLine(context: AVIFormatContext, atEnd: () => boole
           }
         }
         catch (error) {
-          if (!atEnd()) throw error
+          if (!atEnd()) {
+            throw error
+          }
         }
       }
       return text + decoder.decode()
@@ -52,7 +68,9 @@ export async function subtitleLine(context: AVIFormatContext, atEnd: () => boole
 /** Some HLS presentations restart their MPEG clock at a discontinuity.
  * Keep an already absolute mapping intact, including overlapping cues. */
 export function discontinuityOffset(segment: Clock, start: bigint, end: bigint) {
-  if (!segment?.discontinuityMs || end > segment.startMs && start < segment.endMs) return 0n
+  if (!segment?.discontinuityMs || end > segment.startMs && start < segment.endMs) {
+    return 0n
+  }
   const correction = BigInt(segment.discontinuityMs)
   return end + correction > segment.startMs && start + correction < segment.endMs ? correction : 0n
 }
@@ -66,7 +84,9 @@ export class SubtitleOverlap {
   private size = 0
 
   repeated(segment: Clock, start: bigint, end: bigint, text: string, settings?: string, identifier?: string) {
-    if (!segment) return false
+    if (!segment) {
+      return false
+    }
     if (segment.id !== this.segment) {
       this.previous = this.current
       this.current = new Set()

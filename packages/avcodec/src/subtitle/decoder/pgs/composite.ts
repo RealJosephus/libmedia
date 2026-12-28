@@ -38,16 +38,24 @@ function compose({ rects, width: screenWidth, height: screenHeight }: PGSDisplay
   for (const rect of rects) {
     const { data, palette, width, height, x, y, cropX, cropY, cropWidth, cropHeight } = rect
     const rgba = decode(data, palette, width, height)
-    if (!rgba) return
+    if (!rgba) {
+      return
+    }
     // Source-over never decreases the destination alpha, so the union of
     // clipped nonzero pixels is already the final minimal bounding box.
     for (let row = 0; row < cropHeight; row++) {
       const rowAlpha = ((cropY + row) * width + cropX) * 4 + 3
       let start = 0
-      while (start < cropWidth && !rgba[rowAlpha + start * 4]) start++
-      if (start === cropWidth) continue
+      while (start < cropWidth && !rgba[rowAlpha + start * 4]) {
+        start++
+      }
+      if (start === cropWidth) {
+        continue
+      }
       let end = cropWidth
-      while (!rgba[rowAlpha + (end - 1) * 4]) end--
+      while (!rgba[rowAlpha + (end - 1) * 4]) {
+        end--
+      }
       left = Math.min(left, x + start)
       right = Math.max(right, x + end)
       top = Math.min(top, y + row)
@@ -55,7 +63,9 @@ function compose({ rects, width: screenWidth, height: screenHeight }: PGSDisplay
     }
     layers.push({ rect, rgba })
   }
-  if (right <= left || bottom <= top) return
+  if (right <= left || bottom <= top) {
+    return
+  }
   const imageData = new ImageData(right - left, bottom - top)
   const output = imageData.data
   for (const { rect, rgba } of layers) {
@@ -66,7 +76,9 @@ function compose({ rects, width: screenWidth, height: screenHeight }: PGSDisplay
       let dest = ((y - top) * imageData.width + x0 - left) * 4
       for (let x = x0; x < x1; x++, src += 4, dest += 4) {
         const alpha = rgba[src + 3]
-        if (!alpha) continue
+        if (!alpha) {
+          continue
+        }
         const back = output[dest + 3] * (255 - alpha)
         if (!back) {
           output[dest] = rgba[src]
@@ -94,17 +106,23 @@ function compose({ rects, width: screenWidth, height: screenHeight }: PGSDisplay
  * simultaneous tracks or by successive seeks. */
 export function decodePgs(displays: readonly { data: Uint8Array }[], first: number, index: number) {
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(index) || first < 0 || index < first
-    || index >= displays.length || index - first >= 65536) return
+    || index >= displays.length || index - first >= 65536) {
+    return
+  }
   const parser = new PGSDisplaySets()
   const validated = new WeakSet<Uint8Array>()
   let target: PGSDisplaySet | undefined
   let bytes = 0
   for (let i = first; i <= index; i++) {
     const data = displays[i]?.data
-    if (!(data instanceof Uint8Array)) continue
+    if (!(data instanceof Uint8Array)) {
+      continue
+    }
     bytes += data.byteLength
-    if (bytes > 256 * 1024 * 1024) return
-    parser.readDisplay(data, display => {
+    if (bytes > 256 * 1024 * 1024) {
+      return
+    }
+    parser.readDisplay(data, (display) => {
       if (i === index) {
         target = display
         return
@@ -112,11 +130,17 @@ export function decodePgs(displays: readonly { data: Uint8Array }[], first: numb
       // A broken update must not overwrite an earlier valid cached object.
       // Check compressed runs only once even across a long palette fade.
       for (const rect of display.rects) {
-        if (validated.has(rect.data)) continue
-        if (!validRuns(rect.data, rect.width, rect.height)) return false
+        if (validated.has(rect.data)) {
+          continue
+        }
+        if (!validRuns(rect.data, rect.width, rect.height)) {
+          return false
+        }
         validated.add(rect.data)
       }
     })
   }
-  if (target) return compose(target)
+  if (target) {
+    return compose(target)
+  }
 }

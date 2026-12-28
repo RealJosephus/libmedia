@@ -35,16 +35,22 @@ export default class PgsDecoder extends Decoder {
   private pixels = 0
 
   private output(display: PGSDisplaySet) {
-    if (this.queue.length >= 256) return false
+    if (this.queue.length >= 256) {
+      return false
+    }
     const { pts, duration, timeBase, width, height } = display
     const frame: AVSubtitle = { pts, duration, timeBase, width, height, rects: [] }
     for (const rect of display.rects) {
       this.pixels += rect.width * rect.height
-      if (this.pixels > 2 * 4096 * 2160) return false
+      if (this.pixels > 2 * 4096 * 2160) {
+        return false
+      }
       const rgba = decode(rect.data, rect.palette, rect.width, rect.height)
       // Corruption invalidates this presentation only. The next display
       // set can still replace it, including an explicit clear.
-      if (!rgba) return false
+      if (!rgba) {
+        return false
+      }
       frame.rects.push({
         type: AVSubtitleType.SUBTITLE_BITMAP,
         flags: rect.forced ? 1 : 0,
@@ -62,7 +68,7 @@ export default class PgsDecoder extends Decoder {
       pts: avpacket.pts,
       duration: avpacket.duration > 0n ? avpacket.duration : 0n,
       timeBase: { num: avpacket.timeBase.num, den: avpacket.timeBase.den }
-    }, display => this.output(display))
+    }, (display) => this.output(display))
     return 0
   }
 
@@ -73,12 +79,14 @@ export default class PgsDecoder extends Decoder {
       return 0
     }
     Object.assign(frame, next)
-    if (!this.queue.length) this.pixels = 0
+    if (!this.queue.length) {
+      this.pixels = 0
+    }
     return 1
   }
 
   public flush(): int32 {
-    this.parser.flush(display => this.output(display))
+    this.parser.flush((display) => this.output(display))
     return 0
   }
 }

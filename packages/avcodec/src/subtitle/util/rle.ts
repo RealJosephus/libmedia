@@ -31,32 +31,48 @@ function readRuns(data: Uint8Array, width: number, height: number, output?: Uint
   let row = 0
   let col = 0
   while (pos < data.length) {
-    if (row >= height) return
+    if (row >= height) {
+      return
+    }
     let color = data[pos++]
     let length = 1
     if (!color) {
-      if (pos >= data.length) return
+      if (pos >= data.length) {
+        return
+      }
       const flags = data[pos++]
       if (!flags) {
-        if (col !== width) return
+        if (col !== width) {
+          return
+        }
         col = 0
         row++
         continue
       }
       length = flags & 0x3f
       if (flags & 0x40) {
-        if (pos >= data.length) return
+        if (pos >= data.length) {
+          return
+        }
         length = length * 256 + data[pos++]
       }
-      if (!length) return
+      if (!length) {
+        return
+      }
       if (flags & 0x80) {
-        if (pos >= data.length) return
+        if (pos >= data.length) {
+          return
+        }
         color = data[pos++]
       }
     }
-    if (length > width - col) return
+    if (length > width - col) {
+      return
+    }
     const at = row * width + col
-    if (output) output.fill(palette![color], at, at + length)
+    if (output) {
+      output.fill(palette![color], at, at + length)
+    }
     col += length
   }
   // Some Matroska muxers omit the last line terminator.
@@ -68,7 +84,11 @@ export function validRuns(data: Uint8Array, width: number, height: number) {
 }
 
 export function decode(data: Uint8Array, palette: Uint32Array, width: number, height: number) {
-  if (width <= 0 || height <= 0 || width * height > 4096 * 2160 || palette.length !== 256) return
+  if (width <= 0 || height <= 0 || width * height > 4096 * 2160 || palette.length !== 256) {
+    return
+  }
   const pixels = new Uint8ClampedArray(width * height * 4)
-  if (readRuns(data, width, height, new Uint32Array(pixels.buffer), palette)) return pixels
+  if (readRuns(data, width, height, new Uint32Array(pixels.buffer), palette)) {
+    return pixels
+  }
 }

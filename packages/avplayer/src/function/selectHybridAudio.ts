@@ -8,6 +8,8 @@ interface AudioTrack {
 
 /** Retain the container's preferred audio track when any clear track needs the independent renderer. */
 export function selectHybridAudio(tracks: AudioTrack[], preferredId: number) {
-  if (tracks.some(track => track.encrypted) || !tracks.some(track => track.independent)) return -1
-  return tracks.find(track => track.id === preferredId)?.id ?? tracks[0].id
+  if (tracks.some((track) => track.encrypted) || !tracks.some((track) => track.independent)) {
+    return -1
+  }
+  return tracks.find((track) => track.id === preferredId)?.id ?? tracks[0].id
 }
