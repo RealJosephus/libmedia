@@ -31,11 +31,11 @@ import { contentEncodings, decodeContentData, mediaBlockLimit, subtitleBlockLimi
 import { subtitlesAtSeek, type IndexedSubtitle } from './matroska/subtitleCues'
 import { webmCue, mapInlineTimes } from './webvtt/cues'
 import writePayload from './webvtt/writePayload'
-import { EBMLId, MATROSKABlockAddIdType, MATROSKALacingMode, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
+import { EBMLId, MATROSKABlockAddIdType, MATROSKATrackType, MkvImageMime2CodecId, MkvTag2CodecId, WebmTag2CodecId } from './matroska/matroska'
 import type { Additions, Cluster, ClusterIndex, MatroskaContext, TrackEntry } from './matroska/type'
 import { EbmlSyntaxAttachments, EbmlSyntaxBlockGroup, EbmlSyntaxChapters, EbmlSyntaxCues, EbmlSyntaxHeadSeek,
-  EbmlSyntaxHeader, EbmlSyntaxInfo, EbmlSyntaxTags, EbmlSyntaxTracks, parseEbmlSyntax, readEbmlId, readVInt, readVInt64,
-  readUint, readVSint
+  EbmlSyntaxHeader, EbmlSyntaxInfo, EbmlSyntaxTags, EbmlSyntaxTracks, parseEbmlSyntax, readEbmlId, readVInt64,
+  readUint
 } from './matroska/imatroska'
 
 import findStreamByTrackUid from './matroska/function/findStreamByTrackUid'
@@ -110,6 +110,7 @@ import {
 import { parseDVDecoderConfigurationRecord } from './isom/dovi'
 import { opusBlockStart, opusDiscard } from './matroska/opusTiming'
 import { CuePackets } from './matroska/cuePackets'
+import { blockLayout } from './matroska/blockLayout'
 
 export interface IMatroskaFormatOptions {
   deferFontAttachments?: boolean
@@ -137,8 +138,6 @@ export default class IMatroskaFormat extends IFormat {
   }
   private previewPackets?: CuePackets
   private videoKeyClusters = new Map<number, Map<int64, int64>>()
-
-  private blockReader: BufferReader
 
   constructor(private options: IMatroskaFormatOptions = {}) {
     super()
@@ -885,16 +884,11 @@ export default class IMatroskaFormat extends IFormat {
       }
     }
 
-    if (!this.blockReader) {
-      this.blockReader = new BufferReader(buffer)
+    const layout = blockLayout(buffer, !!cluster.blockGroup)
+    if (!layout) {
+      return cue ? errorType.EAGAIN : errorType.DATA_INVALID
     }
-    else {
-      this.blockReader.resetBuffer(buffer)
-    }
-
-    const now = this.blockReader.getPos()
-
-    const trackNumber = static_cast<uint32>(await readVInt64(this.blockReader, 8))
+    const trackNumber = static_cast<uint32>(layout.track)
     if (cue && cue.track !== trackNumber) {
       return errorType.EAGAIN
     }
@@ -909,73 +903,12 @@ export default class IMatroskaFormat extends IFormat {
     if (stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE && stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_NONE) {
       return errorType.EAGAIN
     }
-    const timestamp = this.blockReader.readInt16()
-    const flags = this.blockReader.readUint8()
+    const { timestamp, flags, sizes: frameSize } = layout
     if (isKey === -1) {
       isKey = (flags & 0x80) ? 1 : 0
     }
 
-    const lacing = (flags >>> 1) & 0x03
-
-    let frameCount = 0
-    let frameSize: number[] = []
-
-    switch (lacing) {
-      case MATROSKALacingMode.XIPH: {
-        frameCount = this.blockReader.readUint8() + 1
-        let sum = 0
-        for (let i = 0; i < frameCount - 1; i++) {
-          let size = 0
-          while (true) {
-            const next = this.blockReader.readUint8()
-            if (next === 0) {
-              break
-            }
-            if (next !== 0xff) {
-              size += next
-              break
-            }
-            size += 0xff
-          }
-          sum += size
-          frameSize.push(size)
-        }
-        // the last frame
-        frameSize.push(buffer.length - static_cast<int32>(this.blockReader.getPos() - now) - sum)
-        break
-      }
-      case MATROSKALacingMode.EBML: {
-        frameCount = this.blockReader.readUint8() + 1
-        frameSize.push(await readVInt(this.blockReader, 4))
-        let sum = frameSize[0]
-        for (let i = 1; i < frameCount - 1; i++) {
-          const next = await readVSint(this.blockReader, 4)
-          let size = next + frameSize[i - 1]
-          sum += size
-          frameSize.push(size)
-        }
-        // the last frame
-        frameSize.push(buffer.length - static_cast<int32>(this.blockReader.getPos() - now) - sum)
-
-        break
-      }
-
-      case MATROSKALacingMode.FIXED_SIZE:
-        frameCount = this.blockReader.readUint8() + 1
-        const size = (buffer.length - static_cast<int32>(this.blockReader.getPos() - now)) / frameCount
-
-        assert(size === (size >>> 0))
-
-        for (let i = 0; i < frameCount; i++) {
-          frameSize.push(size)
-        }
-        break
-      case MATROSKALacingMode.NO_LACING:
-        frameCount = 1
-        frameSize.push(buffer.length - static_cast<int32>(this.blockReader.getPos() - now))
-        break
-    }
-
+    const frameCount = frameSize.length
     const track = stream.privData as TrackEntry
     const trackTimestampScale = track.timeScale || 1
 
@@ -997,33 +930,32 @@ export default class IMatroskaFormat extends IFormat {
     duration /= 1000n
     duration = avRescaleQ(duration, AV_TIME_BASE_Q, stream.timeBase)
 
-    const frames: { pos: bigint, data: Uint8Array }[] = []
+    const frames: Uint8Array[] = []
     if (track.needDecompression) {
       // Validate and expand the whole lace before publishing any packets.
       // All frames share one budget, including stripped header bytes.
       const subtitle = track.type === MATROSKATrackType.SUBTITLE
       let remaining = subtitle ? subtitleBlockLimit : mediaBlockLimit
-      let available = buffer.length - Number(this.blockReader.getPos() - now)
+      let offset = layout.offset
       for (const size of frameSize) {
-        const pos = this.blockReader.getPos()
-        const frame = size >= 0 && size <= remaining && size <= available
-          ? await decodeContentData(this.blockReader.readBuffer(size), track.encodings.entry, 1, remaining)
+        const frame = size <= remaining
+          ? await decodeContentData(buffer.subarray(offset, offset + size), track.encodings.entry, 1, remaining)
           : null
         if (!frame?.length) {
           return subtitle ? errorType.EAGAIN : errorType.DATA_INVALID
         }
         remaining -= frame.length
-        available -= size
-        frames.push({ pos, data: frame })
+        offset += size
+        frames.push(frame)
       }
     }
 
     let opusLengths: number[]
     let discard: ReturnType<typeof opusDiscard>
     if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_OPUS) {
-      let offset = Number(this.blockReader.getPos() - now)
+      let offset = layout.offset
       opusLengths = frameSize.map((size, index) => {
-        const payload = frames[index]?.data ?? buffer.subarray(offset, offset + size)
+        const payload = frames[index] ?? buffer.subarray(offset, offset + size)
         offset += size
         return opus.getBufferSamples(payload)
       })
@@ -1038,12 +970,15 @@ export default class IMatroskaFormat extends IFormat {
     }
 
     const blockPts = pts
+    let offset = layout.offset
     for (let i = 0; i < frameCount; i++) {
       const avpacket = i !== 0 ? createAVPacket() : packet
 
-      const size = frames[i]?.data.length ?? frameSize[i]
+      const payload = frames[i] ?? buffer.subarray(offset, offset + frameSize[i])
+      const size = payload.length
 
-      avpacket.pos = basePos + (frames[i]?.pos ?? this.blockReader.getPos())
+      avpacket.pos = basePos + BigInt(offset)
+      offset += frameSize[i]
       avpacket.streamIndex = stream.index
       avpacket.timeBase = stream.timeBase
       avpacket.pts = pts
@@ -1063,7 +998,6 @@ export default class IMatroskaFormat extends IFormat {
         }
       }
       const data: pointer<uint8> = avMalloc(size)
-      const payload = frames[i]?.data ?? this.blockReader.readBuffer(frameSize[i])
       memcpyFromUint8Array(data, payload.length, payload)
 
       addAVPacketData(avpacket, data, size)
@@ -1188,6 +1122,15 @@ export default class IMatroskaFormat extends IFormat {
     return this.seekSubtitles.some((cue) => cue.track === track.number)
   }
 
+  private resetCluster() {
+    this.beforeTimestamp.length = 0
+    this.clusterEnd = -1n
+    const cluster = this.context.currentCluster
+    cluster.pos = -1n
+    cluster.timeCode = -1n
+    cluster.payloadPos = undefined
+  }
+
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
     while (this.seekSubtitles.length) {
       // Include the in-flight block in the remaining pre-roll until the
@@ -1225,8 +1168,7 @@ export default class IMatroskaFormat extends IFormat {
       const sizePos = io.getPos()
       const length = id === errorType.DATA_INVALID ? -1n : await readVInt64(io, this.context.header.maxSizeLength)
       if (length < 0n) {
-        this.beforeTimestamp.length = 0
-        this.clusterEnd = -1n
+        this.resetCluster()
         await this.syncTopLevelElement(formatContext)
         continue
       }
@@ -1299,8 +1241,7 @@ export default class IMatroskaFormat extends IFormat {
         }
         continue
       }
-      this.beforeTimestamp.length = 0
-      this.clusterEnd = -1n
+      this.resetCluster()
       await this.syncTopLevelElement(formatContext)
     }
   }
@@ -1572,8 +1513,7 @@ export default class IMatroskaFormat extends IFormat {
 
     if (flags & AVSeekFlags.BYTE) {
       await formatContext.ioReader.seek(timestamp)
-      this.beforeTimestamp.length = 0
-      this.clusterEnd = -1n
+      this.resetCluster()
       return now
     }
 
@@ -1680,8 +1620,7 @@ export default class IMatroskaFormat extends IFormat {
         pos = seek.cluster + this.context.segmentStart
       }
       await formatContext.ioReader.seek(pos)
-      this.beforeTimestamp.length = 0
-      this.clusterEnd = -1n
+      this.resetCluster()
       return now
     }
     else if (formatContext.ioReader.getPos() !== now) {
