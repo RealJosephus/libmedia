@@ -503,7 +503,10 @@ export default class SubtitleRender {
           let offset = 0
           if (this.options.documentFormat === 'ttml') {
             const field = getAVPacketSideData(avpacket, AVPacketSideDataType.AV_PKT_DATA_SUBTITLE_TIMELINE)
-            if (field && field.size === 8) offset = Number(new DataView(mapUint8Array(field.data, field.size).slice().buffer).getBigInt64(0))
+            if (field && Number(field.size) === 8) {
+              const bytes = mapUint8Array(field.data, field.size)
+              offset = Number(new DataView(bytes.buffer, bytes.byteOffset, 8).getBigInt64(0))
+            }
           }
           this.bitmaps.append(avpacket.pts, avpacket.duration, mapUint8Array(avpacket.data, reinterpret_cast<size>(avpacket.size)),
             buffered && avpacket.pts <= this.options.getCurrentTime() - this.delay, offset)
