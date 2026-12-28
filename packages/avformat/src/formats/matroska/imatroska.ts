@@ -26,14 +26,14 @@
 import type { AVIFormatContext } from '../../AVFormatContext'
 import { EBMLId, EbmlType } from './matroska'
 import type { Addition, Additions, Attachment, Attachments, AudioTrack,
-  BlockGroup, Chapter, ChapterAtom, ChapterDisplay, Chapters, Cluster,
+  BlockGroup, Chapter, ChapterAtom, ChapterDisplay, Chapters,
   CuePoint, CuePointPos, Cues, Header, Info, MasteringMeta, MatroskaContext, SeekHead, SeekHeadEntry,
   SimpleTag, Tag, TagTargets, Tags, TrackBlockAdditionMappings, TrackCombinePlanes, TrackEncoding,
   TrackEncodingCompression, TrackEncodingEncryption, TrackEncodings, TrackEntry,
   TrackOperation, TrackPlane, Tracks, VideoColor, VideoProjection, VideoTrack
 } from './type'
 
-import { logger, is, array } from '@libmedia/common'
+import { logger, is } from '@libmedia/common'
 import { errorType, IOFlags } from '@libmedia/avutil'
 import { readAttachmentData } from './attachmentData'
 import type { BytesReader, BytesReaderSync } from '@libmedia/common/io'
@@ -742,30 +742,6 @@ export const EbmlSyntaxBlockGroup: Partial<Record<EBMLId, EbmlSyntax<BlockGroup>
   }
 }
 
-export const EbmlSyntaxCluster: Partial<Record<EBMLId, EbmlSyntax<Cluster>>> = {
-  [EBMLId.SIMPLE_BLOCK]: {
-    type: EbmlType.BUFFER,
-    filedName: 'block'
-  },
-  [EBMLId.BLOCK_GROUP]: {
-    type: EbmlType.OBJECT,
-    filedName: 'blockGroup',
-    child: EbmlSyntaxBlockGroup
-  },
-  [EBMLId.CLUSTER_TIME_CODE]: {
-    type: EbmlType.UINT64,
-    filedName: 'timeCode'
-  },
-  [EBMLId.CLUSTER_POSITION]: {
-    type: EbmlType.UINT64,
-    filedName: 'pos'
-  },
-  [EBMLId.CLUSTER_PREV_SIZE]: {
-    type: EbmlType.UINT64,
-    filedName: 'prevSize'
-  }
-}
-
 export const EbmlSyntaxHeader: Partial<Record<EBMLId, EbmlSyntax<Header>>> = {
   [EBMLId.EBML_VERSION]: {
     type: EbmlType.UINT,
@@ -975,8 +951,10 @@ export async function readEbmlId(formatContext: AVIFormatContext, maxLen: number
   return value
 }
 
-export async function parseEbml(formatContext: AVIFormatContext, size: int64,
-  callback: (id: EBMLId, length: int64, elementPos: int64) => Promise<void | boolean>) {
+export async function parseEbml(
+  formatContext: AVIFormatContext, size: int64,
+  callback: (id: EBMLId, length: int64, elementPos: int64) => Promise<void>
+) {
   const matroskaContext = formatContext.privateData as MatroskaContext
   const now = formatContext.ioReader.getPos()
   while (formatContext.ioReader.getPos() < now + size) {
@@ -984,9 +962,10 @@ export async function parseEbml(formatContext: AVIFormatContext, size: int64,
     const id = await readEbmlId(formatContext, matroskaContext.header.maxIdLength)
     const length = await readVInt64(formatContext.ioReader, matroskaContext.header.maxSizeLength)
     const currentPos = formatContext.ioReader.getPos()
-    if ((await callback(id, length, elementPos)) === false) {
-      return
+    if (id === errorType.DATA_INVALID || length < 0n || currentPos + length > now + size) {
+      throw new RangeError('Invalid Matroska child extent')
     }
+    await callback(id, length, elementPos)
     assert(formatContext.ioReader.getPos() - currentPos === length)
   }
   assert(formatContext.ioReader.getPos() - now === size)
@@ -996,8 +975,7 @@ export async function parseEbmlSyntax<T extends Record<string, any>>(
   formatContext: AVIFormatContext,
   size: int64,
   syntax: Partial<Record<EBMLId, EbmlSyntax<T>>>,
-  ebml: Partial<T> = {},
-  stopId: EBMLId[] = []
+  ebml: Partial<T> = {}
 ) {
   await parseEbml(formatContext, size, async (id, length, elementPos) => {
     if (syntax[id]) {
@@ -1091,9 +1069,6 @@ export async function parseEbmlSyntax<T extends Record<string, any>>(
     }
     else {
       await formatContext.ioReader.skip(static_cast<int32>(length))
-    }
-    if (stopId.length && array.has(stopId, id)) {
-      return false
     }
   })
   return ebml as T

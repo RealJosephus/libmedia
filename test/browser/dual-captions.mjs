@@ -176,7 +176,7 @@ after(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-test('cached video packets honor the cue position and never display invisible keyframes', { timeout: 45000 }, async t => {
+test('cached video packets honor cue positions, late timestamps, empty clusters and visibility', { timeout: 45000 }, async t => {
   const page = await browser.newPage()
   t.after(() => page.close())
   await page.goto(origin)
@@ -218,6 +218,41 @@ test('cached video packets honor the cue position and never display invisible ke
   const track = element + 1 + width(element + 1)
   const flags = track + width(track) + 2
   assert.equal(bytes[flags] & 0x88, 0x80)
+  // Keep the genuine cue table, all keyframes and all later offsets. Move
+  // Timestamp behind several Blocks and use its old slot for Position.
+  const reordered = Buffer.from(bytes)
+  const sizeAt = cluster + 4
+  const start = sizeAt + width(sizeAt)
+  const length = at => bytes.readUIntBE(at, width(at)) - 2 ** (7 * width(at))
+  const end = start + length(sizeAt)
+  const segment = bytes.indexOf(Buffer.from([0x18, 0x53, 0x80, 0x67])) + 4
+  assert.equal(bytes[start], 0xe7)
+  assert.equal(element - start, 4)
+  reordered[start] = 0xa7
+  reordered.writeUInt16BE(cluster - segment - width(segment), start + 2)
+  let after = element
+  for (let i = 0; i < 3; i++) {
+    assert.equal(bytes[after], 0xa3)
+    after += 1 + width(after + 1) + length(after + 1)
+  }
+  after += bytes.copy(reordered, after, start, element)
+  reordered.writeUIntBE(2 ** (7 * width(sizeAt)) + after - start, sizeAt, width(sizeAt))
+  // Replace only the remaining dependent frames with a timestamp-only
+  // Cluster and padding. No earlier block can be replayed as its contents.
+  const empty = Buffer.from([0x1f, 0x43, 0xb6, 0x75, 0x84, 0xe7, 0x82, 0x05, 0xdc])
+  after += empty.copy(reordered, after)
+  const gap = end - after - 3
+  assert.ok(gap > 0 && gap < 0x3fff)
+  reordered[after] = 0xec
+  reordered.writeUInt16BE(0x4000 + gap, after + 1)
+  reordered.fill(0, after + 3, end)
+  await writeFile(join(root, 'late-timestamp.mkv'), reordered)
+  const shifted = await open('late-timestamp.mkv')
+  assert.deepEqual(shifted, cues)
+  assert.ok(await cached(shifted[1]))
+  assert.equal(await cached({ ...shifted[1], timeSeconds: 0 }), 0)
+  assert.ok(await cached(shifted[2]))
+  await page.evaluate(() => player.destroy())
   bytes[flags] |= 8
   await writeFile(join(root, 'hidden.mkv'), bytes)
   const hidden = await open('hidden.mkv')

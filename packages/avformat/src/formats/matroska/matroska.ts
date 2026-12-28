@@ -231,6 +231,7 @@ export const enum EBMLId {
 
   /* IDs in the cluster master */
   CLUSTER_TIME_CODE = 0xE7,
+  CLUSTER_SILENT_TRACKS = 0x5854,
   CLUSTER_POSITION = 0xA7,
   CLUSTER_PREV_SIZE = 0xAB,
   BLOCK_GROUP = 0xA0,
