@@ -37,6 +37,8 @@ before(async () => {
   execFileSync('ffmpeg', ['-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=12:d=12',
     '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=12', '-c:v', 'libx264', '-g', '12', '-profile:v', 'baseline',
     '-c:a', 'aac', 'source.mkv'], { cwd: root })
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-nostdin', '-i', 'source.mkv', '-i', 'inner.sup',
+    '-map', '0:v', '-map', '0:a', '-map', '1:s', '-c', 'copy', '-cluster_time_limit', '1000', 'indexed.mkv'], { cwd: root })
   execFileSync('mkvmerge', ['-o', 'compressed.mkv', '--cluster-length', '1000ms', '--compression', '0:zlib',
     '--compression', '1:zlib', 'source.mkv', '--compression', '0:zlib', '--cues', '0:all', 'inner.sup'], { cwd: root })
   const info = JSON.parse(execFileSync('mkvmerge', ['-J', 'compressed.mkv'], { cwd: root }))
@@ -121,18 +123,18 @@ test('standalone PGS module replays compressed updates and composites the clippe
     assert.deepEqual(results[9], results[8])
   })
 
-async function start(t, delegate) {
+async function start(t, delegate, file = 'compressed.mkv') {
   const page = await browser.newPage()
   t.after(() => page.close())
   page.on('pageerror', error => t.diagnostic(error.stack))
   await page.goto(origin)
-  const tracks = await page.evaluate(async delegate => {
+  const tracks = await page.evaluate(async ({ delegate, file }) => {
     const player = window.player = new AVPlayer({
       container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
       checkUseMSE: () => false, enableHardware: false, enableWebCodecs: false, enableWebGPU: false,
       ...(delegate == null ? {} : { delegateBitmapSubtitles: delegate })
     })
-    await player.load(location.origin + '/compressed.mkv', {
+    await player.load(location.origin + '/' + file, {
       isLive: false, externalSubtitles: [{ source: location.origin + '/side.sup', title: 'Side' }]
     })
     const tracks = player.getSubtitleStreams()
@@ -140,7 +142,7 @@ async function start(t, delegate) {
       await player.play({ video: true, audio: true, subtitle: true, subtitleStreamId: tracks[0].id, secondarySubtitleStreamId: tracks[1].id })
     }
     return tracks
-  }, delegate)
+  }, { delegate, file })
   assert.equal(tracks.length, 2)
   assert.equal(tracks[1].title, 'Side')
   assert.ok(tracks.every(track => track.bitmapSubtitle && track.subtitleSupported === (delegate !== false)))
@@ -225,6 +227,20 @@ test('the built-in PGS canvases follow compressed media, external SUP, independe
     await expectPixels(page, [[80, 'red']])
     await page.evaluate(() => player.setSubtitleEnable(false, 1))
     await expectPixels(page, [])
+    await page.evaluate(() => player.destroy())
+  })
+
+test('indexed PGS SimpleBlocks retain their key flag and restore colors on paused seeks across clusters',
+  { timeout: 60000 }, async t => {
+    const page = await start(t, undefined, 'indexed.mkv')
+    await page.waitForFunction(() => Number(player.currentTime) > 900)
+    await page.evaluate(() => player.pause())
+    for (const [ms, color] of [[5400, 'red'], [7300, 'clear'], [10200, 'white'], [4900, 'red'], [2400, 'white']]) {
+      await page.evaluate(async ms => {
+        if (await player.seek(BigInt(ms)) < 0n) throw Error('seek failed')
+      }, ms)
+      await expectPixels(page, [[8, color], [80, color]])
+    }
     await page.evaluate(() => player.destroy())
   })
 

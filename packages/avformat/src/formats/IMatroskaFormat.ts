@@ -884,7 +884,7 @@ export default class IMatroskaFormat extends IFormat {
       }
     }
 
-    const layout = blockLayout(buffer, !!cluster.blockGroup)
+    const layout = blockLayout(buffer, !!cluster.blockGroup?.block)
     if (!layout) {
       return cue ? errorType.EAGAIN : errorType.DATA_INVALID
     }
@@ -1131,6 +1131,19 @@ export default class IMatroskaFormat extends IFormat {
     cluster.payloadPos = undefined
   }
 
+  // Sequential reads and cue replay must agree on the block kind. In
+  // particular, 0x80 is a valid SimpleBlock key flag but reserved on Block.
+  private async readClusterBlock(formatContext: AVIFormatContext, id: EBMLId, elementPos: int64, length: int64, entry: Cluster) {
+    if (id === EBMLId.SIMPLE_BLOCK) {
+      const io = formatContext.ioReader
+      entry.block = { elementPos, pos: io.getPos(), size: length, data: await io.readBuffer(static_cast<int32>(length)) }
+    }
+    else {
+      entry.blockGroup = await parseEbmlSyntax(formatContext, length, EbmlSyntaxBlockGroup)
+      entry.blockGroup.elementPos = elementPos
+    }
+  }
+
   public async readAVPacket(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>): Promise<number> {
     while (this.seekSubtitles.length) {
       // Include the in-flight block in the remaining pre-roll until the
@@ -1211,13 +1224,7 @@ export default class IMatroskaFormat extends IFormat {
         // A fresh object also isolates the next BlockGroup from any
         // discarded track or empty Cluster left by a track filter.
         const entry: Cluster = { timeCode: cluster.timeCode, pos: cluster.pos, payloadPos: cluster.payloadPos }
-        if (id === EBMLId.SIMPLE_BLOCK) {
-          entry.block = { elementPos: now, pos: payload, size: length, data: await io.readBuffer(static_cast<int32>(length)) }
-        }
-        else {
-          entry.blockGroup = await parseEbmlSyntax(formatContext, length, EbmlSyntaxBlockGroup)
-          entry.blockGroup.elementPos = now
-        }
+        await this.readClusterBlock(formatContext, id, now, length, entry)
         if (cluster.timeCode < 0n) {
           this.beforeTimestamp.push(entry)
           continue
@@ -1280,20 +1287,12 @@ export default class IMatroskaFormat extends IFormat {
       if (length <= 0n || length > 4n * 1024n * 1024n || io.getPos() + length > start + size) {
         return null
       }
-      const cluster: Cluster = { timeCode: 0n, pos: start, block: { pos: -1n, size: -1n }, blockGroup: { block: null } }
-      if (id === EBMLId.BLOCK_GROUP) {
-        await parseEbmlSyntax(formatContext, length, EbmlSyntaxBlockGroup, cluster.blockGroup)
-        if (!cluster.blockGroup.block?.data) {
-          return null
-        }
-      }
-      else if (id === EBMLId.SIMPLE_BLOCK) {
-        cluster.block = { pos: io.getPos(), size: length, data: await io.readBuffer(static_cast<int32>(length)) }
-      }
-      else {
+      if (id !== EBMLId.BLOCK_GROUP && id !== EBMLId.SIMPLE_BLOCK) {
         return null
       }
-      return cluster
+      const cluster: Cluster = { timeCode: 0n, pos: this.context.segmentStart + cue.cluster, payloadPos: start }
+      await this.readClusterBlock(formatContext, id, start + cue.relative, length, cluster)
+      return (cluster.blockGroup?.block ?? cluster.block)?.data?.length ? cluster : null
     }
     catch (error) {
       if (io.flags & IOFlags.ABORT) {
@@ -1327,7 +1326,7 @@ export default class IMatroskaFormat extends IFormat {
         if (!cluster) {
           continue
         }
-        const data = cluster.block?.data || cluster.blockGroup.block?.data
+        const data = (cluster.blockGroup?.block ?? cluster.block)?.data
         if (!data?.length || data.length > remaining) {
           break
         }
