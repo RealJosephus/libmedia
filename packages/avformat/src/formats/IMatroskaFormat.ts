@@ -966,12 +966,14 @@ export default class IMatroskaFormat extends IFormat {
     // 纳秒时间戳
     const blockTime = cue ? cue.time : cluster.timeCode + static_cast<int64>((timestamp * trackTimestampScale) as double)
     let pts = blockTime * static_cast<int64>(this.context.info.timestampScale)
-    if (track.codecDelay) {
-      pts -= track.codecDelay
-    }
-    // 微秒时间戳
+    // Convert CodecDelay once in the track clock. Truncating the signed
+    // difference toward zero would shorten only the frame spanning zero.
     pts /= 1000n
     pts = avRescaleQ(pts, AV_TIME_BASE_Q, stream.timeBase)
+    if (track.codecDelay) {
+      const ticks = BigInt(stream.timeBase.num) * 1000000000n
+      pts -= (track.codecDelay * BigInt(stream.timeBase.den) + ticks / 2n) / ticks
+    }
 
     const durationTicks = duration ? static_cast<int64>((static_cast<double>(duration) * trackTimestampScale) as double) : cue?.duration ?? 0n
     duration = durationTicks * static_cast<int64>(this.context.info.timestampScale)

@@ -23,6 +23,7 @@
  *
  */
 
+import { samplesBeforeSeek } from './AudioSeek'
 import {
   type RpcMessage,
   IPCPort,
@@ -36,6 +37,7 @@ import {
   AVFramePoolImpl,
   NOPTS_VALUE_BIGINT,
   avRescaleQ2,
+  sample,
   avFreep,
   avMalloc,
   avMallocz,
@@ -49,6 +51,7 @@ import {
 
 import {
   AV_MILLI_TIME_BASE_Q,
+  AV_NUM_DATA_POINTERS,
   channel,
   webAudioSpeakerMask,
   AV_TIME_BASE_Q
@@ -912,13 +915,38 @@ export default class AudioRenderPipeline extends Pipeline {
           AV_MILLI_TIME_BASE_Q
         )
 
-        if (pts >= timestamp) {
+        const skip = audioFrame.pts === NOPTS_VALUE_BIGINT ? audioFrame.nbSamples
+          : samplesBeforeSeek(audioFrame.pts, audioFrame.timeBase.num, audioFrame.timeBase.den,
+            audioFrame.sampleRate, audioFrame.nbSamples, timestamp)
+        if (skip < audioFrame.nbSamples) {
+          if (skip > 0) {
+            // Keep the owning AVBufferRef intact. Adjust only this frame's
+            // view, before remixing, sample-rate conversion or time stretch.
+            const planar = sample.sampleFormatIsPlanar(audioFrame.format)
+            const channels = audioFrame.chLayout.nbChannels
+            const stride = sample.getBytesPerSample(audioFrame.format) * (planar ? 1 : channels)
+            if (!stride || !channels || !audioFrame.extendedData) {
+              task.avframePool.release(audioFrame)
+              continue
+            }
+            const bytes = skip * stride
+            for (let i = 0; i < (planar ? channels : 1); i++) {
+              const start = reinterpret_cast<pointer<uint8>>(audioFrame.extendedData[i] + bytes)
+              audioFrame.extendedData[i] = start
+              if (i < AV_NUM_DATA_POINTERS) audioFrame.data[i] = start
+            }
+            audioFrame.nbSamples -= skip
+            audioFrame.pts = avRescaleQ2(audioFrame.pts, addressof(audioFrame.timeBase), AV_TIME_BASE_Q)
+              + BigInt(Math.round(skip * 1000000 / audioFrame.sampleRate))
+            audioFrame.timeBase.num = 1
+            audioFrame.timeBase.den = 1000000
+          }
           task.paddingAVFrame = audioFrame
           task.ended = false
           // 下一帧可能在 seek 时间之后很久，当前时间是 seek 的时间
           task.lastNotifyPTS = timestamp
           task.stats.audioCurrentTime = timestamp
-          task.currentPTS = pts
+          task.currentPTS = skip ? timestamp : pts
           task.masterTimer.setMasterTime(timestamp)
           task.lastMasterPts = timestamp
           break
