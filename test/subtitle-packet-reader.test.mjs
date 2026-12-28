@@ -39,8 +39,9 @@ test('bitmap pulls identify buffered packets without changing cancellation or or
     return replies.length ? replies.shift() : new Promise(resolve => { release = resolve })
   } }
   const accept = (packet, pending) => packets.push([packet, pending])
-  for (let i = 0; i < 3; i++) await reader.read(port, accept, true)
-  const waiting = reader.read(port, accept, true)
+  const position = () => 4200n
+  for (let i = 0; i < 3; i++) await reader.read(port, accept, position)
+  const waiting = reader.read(port, accept, position)
   await reader.cancel(port)
   await waiting
   replies.push(serialized)
@@ -48,6 +49,20 @@ test('bitmap pulls identify buffered packets without changing cancellation or or
   assert.deepEqual(packets, [[80, true], [serialized, true], [96, false], [-1, false], [serialized, false]])
   assert.deepEqual(calls[0], ['pull', { bitmapBacklog: true }])
   assert.deepEqual(calls.slice(-2), [['cancelPull', undefined], ['pull', undefined]])
+})
+
+test('a later clear in the probe buffer cannot hide a paused bitmap or split a due display set', async () => {
+  const reader = new SubtitlePacketReader()
+  let release, delay = 0n
+  const port = { request: () => new Promise(resolve => { release = resolve }) }
+  const received = []
+  for (const [nextSubtitleTime, offset] of [[6000n, 0n], [125n, 0n], [0n, 125n], [125n, 1n], [6000n, -5875n]]) {
+    const pending = reader.read(port, (packet, buffered) => received.push([packet, buffered]), () => 125n - delay)
+    delay = offset
+    release({ bufferedSubtitle: 80, nextSubtitleTime })
+    await pending
+  }
+  assert.deepEqual(received, [[80, false], [80, true], [80, true], [80, false], [80, true]])
 })
 
 test('an outstanding pull on another subtitle stream cannot suppress the selected stream', async () => {

@@ -6,12 +6,14 @@ interface PacketPort {
 export default class SubtitlePacketReader {
   private pending = new Map<PacketPort, Promise<void>>()
 
-  read<T>(port: PacketPort, consume: (packet: T, buffered: boolean) => void, bitmapBacklog = false) {
+  read<T>(port: PacketPort, consume: (packet: T, buffered: boolean) => void, bitmapPosition?: () => bigint) {
     if (this.pending.has(port)) return
-    const pending = port.request<T | { bufferedSubtitle: T }>('pull', bitmapBacklog ? { bitmapBacklog } : undefined)
+    const pending = port.request<T | { bufferedSubtitle: T, nextSubtitleTime?: bigint }>(
+      'pull', bitmapPosition ? { bitmapBacklog: true } : undefined
+    )
       .then(reply => {
-        if (bitmapBacklog && reply && typeof reply === 'object' && 'bufferedSubtitle' in reply) {
-          consume(reply.bufferedSubtitle, true)
+        if (bitmapPosition && reply && typeof reply === 'object' && 'bufferedSubtitle' in reply) {
+          consume(reply.bufferedSubtitle, reply.nextSubtitleTime == null || reply.nextSubtitleTime <= bitmapPosition())
         }
         else consume(reply as T, false)
       }).finally(() => this.pending.delete(port))

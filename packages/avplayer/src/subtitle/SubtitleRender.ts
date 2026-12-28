@@ -456,7 +456,8 @@ export default class SubtitleRender {
     const currentPort = this.currentPort
     const generation = this.packetGeneration
     const request = this.packets.read<pointer<AVPacketRef> | AVPacketSerialize>(this.leftPorts.get(currentPort),
-      (packet, buffered) => this.consumePacket(packet, currentPort, generation, buffered), this.bitmap)
+      (packet, buffered) => this.consumePacket(packet, currentPort, generation, buffered),
+      this.bitmap ? () => this.options.getCurrentTime() - this.delay : undefined)
     if (this.bitmap && request) {
       return request.then(() => {
         if (generation === this.packetGeneration && this.bitmapActive && this.loop && this.bitmaps.draining()) this.pull()

@@ -228,6 +228,33 @@ test('the built-in PGS canvases follow compressed media, external SUP, independe
     await page.evaluate(() => player.destroy())
   })
 
+test('a paused embedded PGS display is delivered before the next interleaved update',
+  { timeout: 60000 }, async t => {
+    const page = await start(t, true)
+    await page.waitForFunction(() => Number(player.currentTime) >= 800)
+    await page.evaluate(() => player.pause())
+    const result = await page.evaluate(async () => {
+      const time = Number(player.currentTime)
+      const packets = []
+      let generation = -1
+      for (let i = 0; i < 250; i++) {
+        const update = player.readBitmapSubtitles(generation)
+        if (update) {
+          if (update.invalid || update.format !== 'pgs') throw Error('Invalid PGS update')
+          generation = update.generation
+          for (const packet of update.packets) packets.push(Array.from(packet.data))
+          if (packets.length && !update.preroll) return { time, after: Number(player.currentTime), first: packets[0] }
+        }
+        await new Promise(resolve => setTimeout(resolve, 16))
+      }
+      throw Error('The active display is still waiting for a future PGS packet')
+    })
+    assert.ok(result.time >= 500 && result.time < 3000)
+    assert.equal(result.after, result.time)
+    assert.deepEqual(result.first, [...Buffer.concat(display(8))])
+    await page.evaluate(() => player.destroy())
+  })
+
 test('explicit delegation delivers byte-identical SUP display sets without allocating a second renderer',
   { timeout: 60000 }, async t => {
     const page = await start(t, true)

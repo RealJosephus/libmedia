@@ -697,12 +697,22 @@ export default class DemuxPipeline extends Pipeline {
   // reaching the visible one. Report only work already queued or indexed.
   // Waiting for the next sparse subtitle would stall a paused video.
   private packetReply(task: SelfTask, request: RpcMessage, index: number, packet: pointer<AVPacketRef> | AVPacketSerialize) {
-    if (request.params?.bitmapBacklog && (task.subtitleReplay.get(index)?.length
-      || task.cacheAVPackets.get(index)?.length
-      || task.formatContext.interval.packetBuffer.some(p => p.streamIndex === index)
-      || task.realFormat === AVFormat.MATROSKA
-        && (task.formatContext.iformat as IMatroskaFormat).hasIndexedSubtitle(task.formatContext, index))) {
-      return { bufferedSubtitle: packet }
+    if (request.params?.bitmapBacklog) {
+      if (task.subtitleReplay.get(index)?.length || task.cacheAVPackets.get(index)?.length
+        || task.realFormat === AVFormat.MATROSKA
+          && (task.formatContext.iformat as IMatroskaFormat).hasIndexedSubtitle(task.formatContext, index)) {
+        return { bufferedSubtitle: packet }
+      }
+      // Format probing can buffer seconds of interleaved video. A later
+      // clear in that buffer cannot be pulled until the video advances.
+      // Let the renderer decide whether it belongs to the current display.
+      const next = task.formatContext.interval.packetBuffer.find(p => p.streamIndex === index)
+      if (next) {
+        return {
+          bufferedSubtitle: packet,
+          nextSubtitleTime: avRescaleQ2(next.pts, addressof(next.timeBase), AV_MILLI_TIME_BASE_Q)
+        }
+      }
     }
     return packet
   }
