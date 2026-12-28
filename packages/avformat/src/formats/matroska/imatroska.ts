@@ -737,7 +737,7 @@ export const EbmlSyntaxBlockGroup: Partial<Record<EBMLId, EbmlSyntax<BlockGroup>
     filedName: 'reference'
   },
   [EBMLId.CODEC_STATE]: {
-    type: EbmlType.BOOL,
+    type: EbmlType.PRESENCE,
     filedName: 'nonSimple'
   }
 }
@@ -975,14 +975,16 @@ export async function readEbmlId(formatContext: AVIFormatContext, maxLen: number
   return value
 }
 
-export async function parseEbml(formatContext: AVIFormatContext, size: int64, callback: (id: EBMLId, length: int64) => Promise<void | boolean>) {
+export async function parseEbml(formatContext: AVIFormatContext, size: int64,
+  callback: (id: EBMLId, length: int64, elementPos: int64) => Promise<void | boolean>) {
   const matroskaContext = formatContext.privateData as MatroskaContext
   const now = formatContext.ioReader.getPos()
   while (formatContext.ioReader.getPos() < now + size) {
+    const elementPos = formatContext.ioReader.getPos()
     const id = await readEbmlId(formatContext, matroskaContext.header.maxIdLength)
     const length = await readVInt64(formatContext.ioReader, matroskaContext.header.maxSizeLength)
     const currentPos = formatContext.ioReader.getPos()
-    if ((await callback(id, length)) === false) {
+    if ((await callback(id, length, elementPos)) === false) {
       return
     }
     assert(formatContext.ioReader.getPos() - currentPos === length)
@@ -997,7 +999,7 @@ export async function parseEbmlSyntax<T extends Record<string, any>>(
   ebml: Partial<T> = {},
   stopId: EBMLId[] = []
 ) {
-  await parseEbml(formatContext, size, async (id, length) => {
+  await parseEbml(formatContext, size, async (id, length, elementPos) => {
     if (syntax[id]) {
       const item = syntax[id]
       let value: any
@@ -1035,6 +1037,14 @@ export async function parseEbmlSyntax<T extends Record<string, any>>(
         case EbmlType.BOOL:
           value = !!(await readUint(formatContext, length))
           break
+        case EbmlType.PRESENCE:
+          // CodecState is binary, and even an all-zero state is significant.
+          if (length < 0n || length >= 20n * 1024n * 1024n) {
+            throw new RangeError('Invalid Matroska codec state size')
+          }
+          await formatContext.ioReader.skip(static_cast<int32>(length))
+          value = true
+          break
         case EbmlType.BUFFER:
           if (id === EBMLId.FILE_DATA) {
             value = await readAttachmentData(
@@ -1066,6 +1076,9 @@ export async function parseEbmlSyntax<T extends Record<string, any>>(
           break
       }
       if (value != null) {
+        if (id === EBMLId.BLOCK || id === EBMLId.SIMPLE_BLOCK || id === EBMLId.BLOCK_GROUP) {
+          value.elementPos = elementPos
+        }
         if (item.isArray) {
           const list: any[] = ebml[item.filedName] || []
           list.push(value)

@@ -56,6 +56,7 @@ export interface Info {
 
 export interface EbmlBin {
   pos: int64
+  elementPos?: int64
   size: int64
   data?: Uint8Array
 }
@@ -291,6 +292,7 @@ export interface Additions {
 
 export interface BlockGroup {
   block: EbmlBin
+  elementPos?: int64
   duration?: int64
   discardPadding?: int64
   reference?: int64[]
@@ -301,6 +303,7 @@ export interface BlockGroup {
 export interface Cluster {
   timeCode: int64
   pos: int64
+  payloadPos?: int64
   prevSize?: int32
   block?: EbmlBin
   blockGroup?: BlockGroup

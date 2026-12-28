@@ -109,6 +109,7 @@ import {
 } from '@libmedia/common/io'
 import { parseDVDecoderConfigurationRecord } from './isom/dovi'
 import { opusBlockStart, opusDiscard } from './matroska/opusTiming'
+import { CuePackets } from './matroska/cuePackets'
 
 export interface IMatroskaFormatOptions {
   deferFontAttachments?: boolean
@@ -132,7 +133,7 @@ export default class IMatroskaFormat extends IFormat {
       this.subtitleDelays.set(index, BigInt(delay) * 1000000n / BigInt(this.context.info.timestampScale))
     }
   }
-  private previewPackets?: Map<string, Uint8Array>
+  private previewPackets?: CuePackets
   private videoKeyClusters = new Map<number, Map<int64, int64>>()
 
   private blockReader: BufferReader
@@ -173,13 +174,15 @@ export default class IMatroskaFormat extends IFormat {
         codedWidth: stream.codecpar.width, codedHeight: stream.codecpar.height } }
   }
 
-  public bufferedCuePacket(streamIndex: number, timeSeconds: number, clusterOffset: number) {
-    const key = streamIndex + '/' + timeSeconds
-    return this.previewPackets?.get(key) ?? (this.context.clusterIndexesPosMap.has(BigInt(clusterOffset)) ? 'buffered' : undefined)
+  public bufferedCuePacket(streamIndex: number, timeSeconds: number, clusterOffset: number, relativePosition?: number) {
+    const cluster = BigInt(clusterOffset)
+    return this.previewPackets?.find(streamIndex, timeSeconds, cluster, relativePosition)
+      ?? (this.context.clusterIndexesPosMap.has(cluster) ? 'buffered' : undefined)
   }
 
   public init(formatContext: AVIFormatContext): void {
     this.videoKeyClusters.clear()
+    this.previewPackets = undefined
     if (formatContext.ioReader) {
       formatContext.ioReader.setEndian(true)
     }
@@ -1087,13 +1090,20 @@ export default class IMatroskaFormat extends IFormat {
 
       if (this.options.collectCuePreviews && isKey && i === 0 && track.type === MATROSKATrackType.VIDEO
         && this.context.cues?.entry?.length && size <= 512 * 1024) {
-        const key = stream.index + '/' + (Number(blockTime) * this.context.info.timestampScale / 1e9)
-        this.previewPackets ??= new Map()
-        this.previewPackets.delete(key)
-        if (this.previewPackets.size >= 16) {
-          this.previewPackets.delete(this.previewPackets.keys().next().value)
+        const group = cluster.blockGroup?.block ? cluster.blockGroup : undefined
+        const block = (group?.block ?? cluster.block)?.elementPos
+        if (block != null && cluster.payloadPos != null && (!group || group.elementPos != null)) {
+          this.previewPackets ??= new CuePackets()
+          this.previewPackets.remember({
+            stream: stream.index,
+            seconds: Number(blockTime) * this.context.info.timestampScale / 1e9,
+            cluster: cluster.pos,
+            payload: cluster.payloadPos,
+            block,
+            group: group?.elementPos,
+            data: getAVPacketData(avpacket)
+          }, flags, !!group?.nonSimple)
         }
-        this.previewPackets.set(key, getAVPacketData(avpacket).slice())
       }
 
       if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_VIDEO) {
@@ -1225,6 +1235,7 @@ export default class IMatroskaFormat extends IFormat {
 
     if (id === EBMLId.CLUSTER) {
       this.context.currentCluster.pos = now
+      this.context.currentCluster.payloadPos = formatContext.ioReader.getPos()
       this.context.currentCluster.timeCode = 0n
       await parseEbmlSyntax(
         formatContext,
@@ -1249,6 +1260,7 @@ export default class IMatroskaFormat extends IFormat {
     }
     else if (id === EBMLId.SIMPLE_BLOCK) {
       this.context.currentCluster.block = {
+        elementPos: now,
         pos: formatContext.ioReader.getPos(),
         size: length,
         data: await formatContext.ioReader.readBuffer(static_cast<int32>(length))
@@ -1262,6 +1274,7 @@ export default class IMatroskaFormat extends IFormat {
       }
     }
     else if (id === EBMLId.BLOCK_GROUP) {
+      this.context.currentCluster.blockGroup.elementPos = now
       await parseEbmlSyntax(
         formatContext,
         length,

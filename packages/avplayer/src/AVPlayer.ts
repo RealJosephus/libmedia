@@ -3608,9 +3608,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     })
   }
 
-  public async bufferedCue(timeSeconds: number, clusterOffset: number, length: number) {
+  public async bufferedCue(timeSeconds: number, clusterOffset: number, length: number, relativePosition?: number) {
     if (this.selectedVideoStream) {
-      return AVPlayer.DemuxerThread.bufferedCue(this.taskId, this.selectedVideoStream.index, timeSeconds, clusterOffset, length)
+      return AVPlayer.DemuxerThread.bufferedCue(this.taskId, this.selectedVideoStream.index, timeSeconds, clusterOffset, length, relativePosition)
     }
   }
 

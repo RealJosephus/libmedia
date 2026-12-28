@@ -54,6 +54,7 @@ async function prepare() {
     '-c:s', 'copy', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra',
     '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-muxdelay', '0', '-f', 'mpegts', 'video.ts'])
+  ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-t', '6', '-cluster_time_limit', '950', '-write_crc32', '0', 'preview.mkv'])
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-map', '0:s:0', '-map', '0:s:1', '-c:v', 'copy',
     '-c:s', 'mov_text', '-movflags', 'faststart', 'timed.mp4'])
   await write('captions.h264', programme())
@@ -173,6 +174,56 @@ after(async () => {
   await browser?.close()
   server?.close()
   if (root) await rm(root, { recursive: true, force: true })
+})
+
+test('cached video packets honor the cue position and never display invisible keyframes', { timeout: 45000 }, async t => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.goto(origin)
+  const open = async name => {
+    const cues = await page.evaluate(async name => {
+      const player = window.player = new AVPlayer({
+        container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+        checkUseMSE: () => false, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+      })
+      await player.load(location.origin + '/' + name, { isLive: false, formatOptions: { collectCuePreviews: true } })
+      const { cues } = player.getStreams().find(stream => stream.matroskaPreview).matroskaPreview
+      await player.play({ video: true, audio: false, subtitle: false })
+      return cues
+    }, name)
+    assert.ok(cues.length >= 4)
+    await page.waitForFunction(time => Number(player.currentTime) > time * 1000, cues[3].timeSeconds)
+    await page.evaluate(() => player.pause())
+    return cues
+  }
+  const cached = cue => page.evaluate(async ({ timeSeconds, clusterOffset, relativePosition }) => {
+    const value = await player.bufferedCue(timeSeconds, clusterOffset, 512 * 1024, relativePosition)
+    return value?.packet?.length ?? 0
+  }, cue)
+  const cues = await open('preview.mkv')
+  const key = cues[1]
+  assert.ok(Number.isSafeInteger(key.relativePosition))
+  assert.ok(await cached(key))
+  assert.equal(await cached({ ...key, relativePosition: key.relativePosition + 1 }), 0)
+  assert.equal(await cached({ ...key, clusterOffset: key.clusterOffset + 1 }), 0)
+  await page.evaluate(() => player.destroy())
+  // Change only INV in a real FFmpeg SimpleBlock. The decoder still needs
+  // that packet to play the video leading up to the following keyframe.
+  const bytes = await readFile(join(root, 'preview.mkv'))
+  const width = at => Math.clz32(bytes[at]) - 23
+  const cluster = key.clusterOffset
+  assert.equal(bytes.readUInt32BE(cluster), 0x1f43b675)
+  const element = cluster + 4 + width(cluster + 4) + key.relativePosition
+  assert.equal(bytes[element], 0xa3)
+  const track = element + 1 + width(element + 1)
+  const flags = track + width(track) + 2
+  assert.equal(bytes[flags] & 0x88, 0x80)
+  bytes[flags] |= 8
+  await writeFile(join(root, 'hidden.mkv'), bytes)
+  const hidden = await open('hidden.mkv')
+  assert.equal(await cached(hidden[1]), 0)
+  assert.ok(await cached(hidden[2]))
+  await page.evaluate(() => player.destroy())
 })
 
 test('pre-play seek delivers each compressed Matroska cue once, including a delayed cue before the video cluster',

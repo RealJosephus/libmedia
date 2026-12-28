@@ -716,10 +716,10 @@ export default class DemuxPipeline extends Pipeline {
     }
   }
 
-  public async bufferedCue(taskId: string, streamIndex: number, timeSeconds: number, clusterOffset: number, length: number) {
+  public async bufferedCue(taskId: string, streamIndex: number, timeSeconds: number, clusterOffset: number, length: number, relativePosition?: number) {
     const task = this.tasks.get(taskId)
     if (task?.realFormat === AVFormat.MATROSKA) {
-      const packet = (task.formatContext.iformat as IMatroskaFormat).bufferedCuePacket(streamIndex, timeSeconds, clusterOffset)
+      const packet = (task.formatContext.iformat as IMatroskaFormat).bufferedCuePacket(streamIndex, timeSeconds, clusterOffset, relativePosition)
       if (packet && packet !== 'buffered') {
         return { packet }
       }

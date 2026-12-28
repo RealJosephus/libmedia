@@ -36,7 +36,8 @@ export const enum EbmlType {
   STRING,
   BUFFER,
   OBJECT,
-  BOOL
+  BOOL,
+  PRESENCE
 }
 
 export const enum EBMLId {
