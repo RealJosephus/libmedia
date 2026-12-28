@@ -56,6 +56,7 @@ export interface IOLoaderAudioStreamInfo {
 }
 
 export interface IOLoaderSubtitleStreamInfo {
+  captions?: { id: string, language?: string, title?: string }[]
   list: {
     lang: string
     codec: string

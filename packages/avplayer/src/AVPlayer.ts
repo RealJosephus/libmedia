@@ -172,6 +172,7 @@ import attachMediaSource from './function/attachMediaSource'
 import { WebAudioDecoder, WebVideoDecoder } from '@libmedia/avcodec'
 import { readWasmResponse, resolveDecoderResource } from './function/resolveDecoderResource'
 import JitterBufferController from './JitterBufferController'
+import ClosedCaptionStore, { type CaptionHistory, type CaptionFrame } from './subtitle/ClosedCaptionStore'
 import type SubtitleRender from './subtitle/SubtitleRender'
 import type { TextSubtitleCue } from './subtitle/TextSubtitleBuffer'
 import type { playerEventChanged, playerEventChanging, playerEventError, playerEventNoParam,
@@ -195,7 +196,8 @@ const ObjectFitMap = {
 
 export type SubtitleSlot = 0 | 1
 interface SubtitleSource {
-  kind: 'external' | 'embedded' | 'rendition'
+  kind: 'external' | 'embedded' | 'rendition' | 'caption'
+  caption?: CaptionHistory
   id: number
   index: number
   taskId?: string
@@ -206,6 +208,7 @@ interface SubtitleSource {
 }
 
 interface SubtitleState {
+  caption?: ReturnType<CaptionHistory['cursor']>
   source?: SubtitleSource
   render?: SubtitleRender
   delay: number
@@ -286,6 +289,8 @@ export interface AVPlayerOptions {
   delegateAribSubtitles?: boolean
   /** The host accepts a selected DVB Teletext page and its complete magazine data. */
   delegateTeletextSubtitles?: boolean
+  /** Extract line-21 pairs and DTVCC service commands from the existing video cursor. */
+  delegateClosedCaptions?: boolean
   /** The host accepts AVI DXSA/DXSB subtitles via readBitmapSubtitles. */
   delegateXsubSubtitles?: boolean
   /**
@@ -761,6 +766,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private selectedVideoStream: AVStreamInterface
   private selectedAudioStream: AVStreamInterface
   private subtitleSlots: SubtitleState[] = [{ delay: 0 }, { delay: 0 }]
+  private closedCaptions?: ClosedCaptionStore
   private subtitleSources: SubtitleSource[] = []
   private subtitleFlags: int32 = 0
   private externalSubtitleTasks: ExternalSubtitleTask[]
@@ -1504,9 +1510,40 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     return next
   }
 
+  private openClosedCaptions() {
+    this.closedCaptions = this.options.delegateClosedCaptions ? new ClosedCaptionStore(track => {
+      const current = track.service
+      const ordinal = this.subtitleSources.length
+      this.subtitleSources.push({
+        kind: 'caption', id: 0x50000000 + ordinal, index: 0x50000000 + ordinal,
+        caption: track, language: current.language, title: current.title
+      })
+      this.fire(eventType.SUBTITLE_STREAMS_CHANGE)
+    }) : undefined
+  }
+
+  private discoverClosedCaptions(streams: AVStreamInterface[]) {
+    if (!this.closedCaptions) return
+    const probe = new ClosedCaptionStore(track => this.closedCaptions.declare(track.service))
+    for (const stream of streams) {
+      for (const service of stream.metadata.captionServices || []) {
+        this.closedCaptions.declare({ ...service, source: stream.id, format: 'cea708' })
+      }
+      for (const sample of stream.metadata.captionProbe || []) probe.push(sample)
+      delete stream.metadata.captionProbe
+    }
+  }
+
+  public onClosedCaptions(taskId: string, frames: CaptionFrame[], reset: boolean) {
+    if (!this.closedCaptions || this.stopPending || (taskId !== this.taskId && taskId !== this.subTaskId)) return
+    if (reset) this.closedCaptions.reset()
+    for (const frame of frames) this.closedCaptions.push(frame)
+  }
+
   private addSubtitleStreams(streams: AVStreamInterface[], taskId: string, external = false) {
     for (const stream of streams) {
       if (stream.codecpar.codecType !== AVMediaType.AVMEDIA_TYPE_SUBTITLE) continue
+      if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_EIA_608) continue
       this.subtitleSources.push({
         id: stream.id, index: stream.index, taskId, stream, kind: external ? 'external' : 'embedded',
         language: stream.metadata[AVStreamMetadataKey.LANGUAGE] as string,
@@ -1590,6 +1627,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
   private async releaseSubtitle(slot: SubtitleState) {
     const { render, source } = slot
+    slot.caption = undefined
     if (!render) return
     slot.render = null
     await render.beforeSeek()
@@ -1615,9 +1653,17 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     if (this.isMediaStreamMode()) throw Error('Subtitle rendering requires a video surface')
     const slot = this.subtitleSlots[index]
     const other = this.subtitleSlots[1 - index]
-    if (slot.source === source && slot.render) return
-    if (other.render && other.source === source) throw Error('Subtitle stream is already selected')
+    if (slot.source === source && (slot.render || slot.caption)) return
+    if ((other.render || other.caption) && other.source === source) throw Error('Subtitle stream is already selected')
     if (signal.aborted) throw signal.reason
+    if (source.kind === 'caption') {
+      if (!this.closedCaptions || !source.caption || this.stopPending) throw Error('Closed captions unavailable')
+      await this.releaseSubtitle(slot)
+      slot.source = source
+      slot.caption = source.caption.cursor()
+      if (index === 0) this.subtitleTaskId = ''
+      return
+    }
     if (source.kind === 'rendition' && !source.stream) await this.openSubtitleRendition(source, signal)
     const { stream, taskId } = source
     if (!stream || !this.isCodecIdSupported(stream.codecpar.codecId, stream.codecpar.codecType)) {
@@ -1891,6 +1937,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     memset(addressof(this.GlobalData.stats), 0, sizeof(Stats))
     this.externalSubtitleTasks.length = 0
     this.subtitleSources.length = 0
+    this.openClosedCaptions()
 
     await AVPlayer.startDemuxPipeline(this.options.enableWorker)
 
@@ -2063,6 +2110,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
 
     const formatOptions: Data = object.extend({}, options.formatOptions || {})
+    if (this.closedCaptions) formatOptions.collectClosedCaptions = true
 
     if (defined(ENABLE_PROTOCOL_DASH) && this.isDash()
       || defined(ENABLE_PROTOCOL_HLS) && this.isHls()
@@ -2192,8 +2240,19 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     }
 
     this.formatContext = formatContext
+    this.discoverClosedCaptions(formatContext.streams)
     if (defined(ENABLE_SUBTITLE_RENDER) && (this.isHls() || this.isDash())) {
       const manifest = await AVPlayer.IOThread.getSubtitleList(this.taskId)
+      if (this.closedCaptions && 'captions' in manifest && manifest.captions) {
+        const video = formatContext.streams.find(stream => stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO)
+        if (video) {
+          for (const { id, language, title } of manifest.captions) {
+            const analog = id.startsWith('CC')
+            this.closedCaptions.declare({ source: video.id, language, title,
+              format: analog ? 'cea608' : 'cea708', number: Number(id.slice(analog ? 2 : 7)) })
+          }
+        }
+      }
       const renditions: SubtitleSource[] = manifest.list.map((entry, index) => ({
         id: 0x40000000 + index, kind: 'rendition', index, language: entry.lang, title: entry.codec
       }))
@@ -3480,19 +3539,21 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   }
 
   public isSubtitleEnabled(slot: SubtitleSlot = 0) {
-    return !!this.subtitleSlots[slot].render
+    return !!(this.subtitleSlots[slot].render || this.subtitleSlots[slot].caption)
   }
 
   /** Includes independent manifest renditions as well as file and external streams. */
   public getSubtitleStreams() {
-    return this.subtitleSources.map(({ id, index, language, title, stream }) => {
+    return this.subtitleSources.map(({ id, index, language, title, stream, caption }) => {
       const codec = stream ? stream.codecpar.codecId : AVCodecID.AV_CODEC_ID_NONE
       return {
-        id, index, language, title,
+        id, index, language: caption?.service.language ?? language, title: caption?.service.title ?? title,
+        captionService: caption ? (caption.service.format === 'cea608' ? 'CC' : 'SERVICE') + caption.service.number : undefined,
+        easyReader: caption?.service.easyReader,
         teletextPage: stream?.metadata.teletextPage as number | undefined,
-        hearingImpaired: !!(stream?.disposition & AVDisposition.HEARING_IMPAIRED),
+        hearingImpaired: !!caption || !!(stream?.disposition & AVDisposition.HEARING_IMPAIRED),
         styledSubtitle: codec === AVCodecID.AV_CODEC_ID_ASS || codec === AVCodecID.AV_CODEC_ID_SSA,
-        bitmapSubtitle: this.isBitmapSubtitle(codec),
+        bitmapSubtitle: !!caption || this.isBitmapSubtitle(codec),
         subtitleSupported: !stream || this.isCodecIdSupported(codec, AVMediaType.AVMEDIA_TYPE_SUBTITLE)
       }
     })
@@ -3506,6 +3567,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   /** Drain transferable bitmap packets. A seek or track change starts a new generation. */
   public readBitmapSubtitles(generation: number, slot: SubtitleSlot = 0) {
     const state = this.subtitleSlots[slot]
+    if (state.caption) return state.caption(generation)
     const update = state.render?.readBitmapSubtitles(generation) ?? null
     return update?.format === 'teletext' ? { ...update, language: state.source?.language } : update
   }
@@ -3694,6 +3756,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     this.selectedAudioStream = null
     this.selectedVideoStream = null
     this.subtitleSources.length = 0
+    this.closedCaptions = undefined
     this.subtitleSlots = [{ delay: 0 }, { delay: 0 }]
     this.source = null
     this.ext = ''
@@ -4010,7 +4073,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
     return this.requestSubtitle(index, async signal => {
       if (!defined(ENABLE_SUBTITLE_RENDER)) return
       const slot = this.subtitleSlots[index]
-      if (slot.source && !slot.render) await this.attachSubtitle(slot.source, index, signal)
+      if (slot.source && !slot.render && !slot.caption) await this.attachSubtitle(slot.source, index, signal)
     })
   }
 
@@ -4543,7 +4606,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       const source = this.subtitleSources.find(item => item.id === id)
         || this.subtitleSources.find(item => item.kind === 'rendition' && item.index === id)
       if (!source) throw Error('Subtitle stream unavailable')
-      if (slot.source === source && slot.render) return
+      if (slot.source === source && (slot.render || slot.caption)) return
       const previous = slot.source?.id ?? -1
       this.fire(eventType.CHANGING, [AVMediaType.AVMEDIA_TYPE_SUBTITLE, id, previous, index])
       await this.attachSubtitle(source, index, pending)
@@ -5264,6 +5327,7 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   public on(event: typeof eventType.AUDIO_CONTEXT_RUNNING, listener: typeof playerEventNoParam, options?: Partial<EmitterOptions>): AVPlayer
   public on(event: typeof eventType.PROGRESS, listener: typeof playerEventProgress, options?: Partial<EmitterOptions>): AVPlayer
   public on(event: typeof eventType.VOLUME_CHANGE, listener: typeof playerEventVolumeChange, options?: Partial<EmitterOptions>): AVPlayer
+  public on(event: typeof eventType.SUBTITLE_STREAMS_CHANGE, listener: typeof playerEventNoParam, options?: Partial<EmitterOptions>): AVPlayer
   public on(event: typeof eventType.SUBTITLE_DELAY_CHANGE, listener: typeof playerEventSubtitleDelayChange, options?: Partial<EmitterOptions>): AVPlayer
 
   public on(event: string, listener: Fn, options?: Partial<EmitterOptions>): AVPlayer

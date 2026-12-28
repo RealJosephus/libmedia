@@ -65,4 +65,5 @@ export const PROGRESS = 'progress'
 
 export const VOLUME_CHANGE = 'volumeChange'
 
+export const SUBTITLE_STREAMS_CHANGE = 'subtitleStreamsChange'
 export const SUBTITLE_DELAY_CHANGE = 'subtitleDelayChange'

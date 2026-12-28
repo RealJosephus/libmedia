@@ -123,6 +123,7 @@ export const enum BoxType {
   WVTT = 'wvtt',
   TX3G = 'tx3g',
   C608 = 'c608',
+  C708 = 'c708',
   MFRO = 'mfro',
   TFRA = 'tfra',
   MINF_HDLR = 'minf_hdlr',

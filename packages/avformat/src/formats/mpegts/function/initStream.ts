@@ -25,6 +25,7 @@
 
 import type { MpegtsContext, MpegtsStreamContext, PID } from '../type'
 import createMpegtsStreamContext from './createMpegtsStreamContext'
+import { captionServiceDescriptor } from './closedCaptions'
 import { aribCaptionProfile } from './arib'
 import * as mpegts from '../mpegts'
 import { opus } from '@libmedia/avutil/internal'
@@ -119,6 +120,13 @@ export default function initStream(formatContext: AVIFormatContext, pid: PID, st
       }
 
       switch (descriptor.tag) {
+        case 0x86: {
+          if (stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
+            const services = captionServiceDescriptor(descriptor.buffer)
+            if (services.length) stream.metadata.captionServices = (stream.metadata.captionServices || []).concat(services)
+          }
+          break
+        }
         case 0x59: {
           // A DVB subtitle descriptor contains a language, a type, then
           // the composition and ancillary page ids, in network byte order.

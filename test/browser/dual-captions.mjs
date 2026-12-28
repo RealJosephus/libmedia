@@ -9,6 +9,7 @@ import { after, before, test } from 'node:test'
 import { setTimeout as timeout } from 'node:timers/promises'
 import { chromium } from '../../.browser/node_modules/playwright/index.mjs'
 import withXsub from './avi-xsub.mjs'
+import { pair, programme, show } from '../closed-caption-fixtures.mjs'
 import { multiplex, statement, teletextData } from '../arib-fixtures.mjs'
 
 let root, server, origin, browser
@@ -53,6 +54,10 @@ async function prepare() {
     '-c:s', 'copy', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra',
     '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-muxdelay', '0', '-f', 'mpegts', 'video.ts'])
+  await write('captions.h264', programme())
+  const cc = ['-r', '12', '-f', 'h264', '-i', 'captions.h264', '-c:v', 'copy']
+  ffmpeg([...cc, '-muxdelay', '0', '-f', 'mpegts', 'captions.ts'])
+  ffmpeg([...cc, '-movflags', 'faststart', 'captions.mp4'])
   await write('arib.ts', multiplex(await readFile(join(root, 'video.ts'))))
   await write('teletext.ts', multiplex(await readFile(join(root, 'video.ts')), true))
   ffmpeg(['-i', 'movie.mkv', '-itsoffset', '12', '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=5',
@@ -327,6 +332,76 @@ for (const [file, blocked] of [['abort.m3u8', 'stalled.m3u8'], ['abort.mpd', 'st
       await page.waitForFunction(() => ['en 3', 'fr 3'].every((name, lane) => player.readTextSubtitles(lane).some(cue => cue.text === name)))
       await page.evaluate(() => player.destroy())
     })
+}
+
+for (const file of ['captions.ts', 'captions.mp4']) {
+  test(file + ' receives line 21 and DTVCC from video SEI, even before a sought keyframe', { timeout: 60000 }, async t => {
+    const page = await browser.newPage()
+    t.after(() => page.close())
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.goto(origin)
+    const tracks = await page.evaluate(async file => {
+      const player = window.player = new AVPlayer({
+        container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+        delegateClosedCaptions: true, checkUseMSE: () => false, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+      })
+      window.services = []
+      player.on(AVPlayer.Events.SUBTITLE_STREAMS_CHANGE, () => {
+        services.push(player.getSubtitleStreams().map(track => track.captionService))
+      })
+      await player.load(location.origin + '/' + file)
+      const tracks = player.getSubtitleStreams()
+      const a = tracks.find(track => track.captionService === 'CC1')
+      const b = tracks.find(track => track.captionService === 'SERVICE9')
+      if (a && b) await player.play({ video: true, audio: false, subtitleStreamId: a.id, secondarySubtitleStreamId: b.id })
+      return tracks
+    }, file)
+    assert.deepEqual(tracks.map(track => track.captionService).sort(), ['CC1', 'SERVICE9'])
+    assert.ok(tracks.every(track => track.bitmapSubtitle && track.subtitleSupported && track.hearingImpaired))
+    assert.equal(new Set(tracks.map(track => track.id)).size, 2)
+    await page.waitForFunction(() => Number(player.currentTime) > 400)
+    await page.evaluate(() => player.pause())
+    async function read(slot, digital, n) {
+      const expected = digital ? show(49 + n)
+        : [pair(0x14, 0x20), pair(0x41, 49 + n), pair(0x14, 0x2f)].flatMap(unit => unit.slice(1))
+      const actual = await page.evaluate(async ({ slot, time }) => {
+        let header, generation = -1
+        for (let i = 0; i < 250; i++) {
+          const update = player.readBitmapSubtitles(generation, slot)
+          if (update) {
+            if (update.invalid) throw Error('Invalid closed captions')
+            generation = update.generation
+            if (update.header) header = [...update.header]
+            const at = update.packets.filter(item => Math.abs(item.time - time) <= 1)
+            if (at.length) return [update.format, header[0], at.map(item => [...item.data])]
+          }
+          await new Promise(resolve => setTimeout(resolve, 16))
+        }
+        throw Error('Missing CC data at ' + time + ' for slot ' + slot)
+      }, { slot, time: 83 + n * 6000 })
+      assert.deepEqual(actual, [digital ? 'cea708' : 'cea608', digital ? 9 : 1, [expected]])
+    }
+    await read(0, false, 0)
+    await read(1, true, 0)
+    await page.evaluate(() => player.swapSubtitles())
+    for (const [timestamp, n] of [[14450, 2], [8450, 1], [2450, 0]]) {
+      await page.evaluate(timestamp => player.seek(BigInt(timestamp)), timestamp)
+      await read(0, true, n)
+      await read(1, false, n)
+    }
+    await page.evaluate(async () => {
+      await player.setSubtitleEnable(false)
+      if (player.readBitmapSubtitles(-1)) throw Error('Released cursor still readable')
+      await player.setSubtitleEnable(true)
+    })
+    await read(0, true, 0)
+    const all = await page.evaluate(() => services)
+    assert.equal(all.filter(list => list.includes('SERVICE21')).length, 1)
+    assert.deepEqual(all.at(-1).sort(), ['CC1', 'SERVICE21', 'SERVICE9'])
+    await page.evaluate(() => player.destroy())
+    assert.deepEqual(errors, [])
+  })
 }
 
 test('DVB Teletext pages share the service bytes across swaps and keyframe seeks', { timeout: 60000 }, async t => {

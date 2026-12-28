@@ -846,9 +846,12 @@ export default class HlsIOLoader extends IOLoader {
   }
 
   public getSubtitleList(): IOLoaderSubtitleStreamInfo {
-    if (this.masterPlaylist && this.hasSubtitle()) {
+    if (this.masterPlaylist) {
       const currentVariant = this.masterPlaylist.variants[this.mediaPlayListIndex]
+      const captions = currentVariant.closedCaptions.filter(entry => /^(?:CC[1-4]|SERVICE(?:[1-9]|[1-5][0-9]|6[0-3]))$/.test(entry.instreamId))
+        .map(entry => ({ id: entry.instreamId, language: entry.language, title: entry.name }))
       return {
+        ...(captions.length ? { captions } : {}),
         list: currentVariant.subtitles.map((item) => {
           return {
             lang: item.language,

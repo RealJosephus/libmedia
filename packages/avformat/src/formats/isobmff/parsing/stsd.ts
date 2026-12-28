@@ -453,7 +453,8 @@ export default async function read(ioReader: IOReader, stream: AVStream, atom: A
       else if (type === mktag(BoxType.TX3G) || type === mktag(BoxType.TEXT)) {
         stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_MOV_TEXT
       }
-      else if (type === mktag(BoxType.C608)) {
+      else if (type === mktag(BoxType.C608) || type === mktag(BoxType.C708)) {
+        stream.metadata.captionSample = type === mktag(BoxType.C708) ? 'c708' : 'c608'
         stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_EIA_608
       }
       await ioReader.skip(Math.min(size - 8, Number(endPos - ioReader.getPos())))

@@ -41,7 +41,10 @@ import {
   type WebAssemblyResource
 } from '@libmedia/cheap'
 
+import type { CaptionFrame } from './subtitle/ClosedCaptionStore'
+
 export interface ControllerObserver {
+  onClosedCaptions: (taskId: string, frames: CaptionFrame[], reset: boolean) => void
   onVideoEnded: () => void
   onAudioEnded: () => void
   onCanvasUpdated: () => void
@@ -153,6 +156,9 @@ export default class Controller {
     })
     this.demuxerControlIPCPort.on(NOTIFY, async (request: RpcMessage) => {
       switch (request.method) {
+        case 'closedCaptions':
+          this.observer.onClosedCaptions(request.params.taskId, request.params.frames, request.params.reset)
+          break
         case 'demuxError':
           this.observer.onError(new Error(`demux error, code: ${request.params.code}`))
           break
