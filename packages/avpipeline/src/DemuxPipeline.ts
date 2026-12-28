@@ -111,6 +111,7 @@ import {
 
 import type { IRtspFormatOptions } from '@libmedia/avformat/IRtspFormat'
 import type { IFlvFormatOptions } from '@libmedia/avformat/IFlvFormat'
+import type IIsobmffFormat from '@libmedia/avformat/IIsobmffFormat'
 import type { IIsobmffFormatOptions } from '@libmedia/avformat/IIsobmffFormat'
 import type { IH264FormatOptions } from '@libmedia/avformat/IH264Format'
 import type { IHevcFormatOptions } from '@libmedia/avformat/IHevcFormat'
@@ -862,8 +863,8 @@ export default class DemuxPipeline extends Pipeline {
 
   public async setSubtitleDelays(taskId: string, delays: [number, number][]) {
     const task = this.tasks.get(taskId)
-    if (task?.realFormat === AVFormat.MATROSKA || task?.realFormat === AVFormat.AVI) {
-      const format = task.formatContext.iformat as IMatroskaFormat | IAviFormat
+    if (task?.realFormat === AVFormat.MATROSKA || task?.realFormat === AVFormat.AVI || task?.realFormat === AVFormat.ISOBMFF) {
+      const format = task.formatContext.iformat as IMatroskaFormat | IAviFormat | IIsobmffFormat
       format.setSubtitleDelays(delays)
     }
   }
@@ -890,7 +891,9 @@ export default class DemuxPipeline extends Pipeline {
         : codec === AVCodecID.AV_CODEC_ID_ARIB_CAPTION ? 'arib'
           : codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE ? 'vobsub' : 'text'
     const avi = task.realFormat === AVFormat.AVI && codec === AVCodecID.AV_CODEC_ID_XSUB
-    const restore = task.lastSubtitleSeek > 0n && (avi || task.realFormat === AVFormat.MATROSKA
+    const document = task.realFormat === AVFormat.ISOBMFF && task.formatContext.preserveSubtitleDocuments
+      && (codec === AVCodecID.AV_CODEC_ID_MOV_TEXT || codec === AVCodecID.AV_CODEC_ID_TTML)
+    const restore = task.lastSubtitleSeek > 0n && (avi || document && position < task.lastSubtitleSeek || task.realFormat === AVFormat.MATROSKA
       && (position < task.lastSubtitleSeek || format === 'pgs' || format === 'dvb'))
     if (!task.subtitleHistory && !restore) return true
     const running = restore && task.loop?.isStarted()
@@ -899,9 +902,9 @@ export default class DemuxPipeline extends Pipeline {
       this.clearSubtitleQueue(task, index)
       const replay = task.subtitleHistory?.replay(index, position, format) ?? []
       if (restore) {
-        const reader = task.formatContext.iformat as IMatroskaFormat | IAviFormat
-        const missing = await reader.readSubtitleWindow(task.formatContext, index, position, task.lastSubtitleSeek)
+        const reader = task.formatContext.iformat as IMatroskaFormat | IAviFormat | IIsobmffFormat
         const seen = new Set(replay.map(packet => packet.pos + '/' + packet.pts))
+        const missing = await reader.readSubtitleWindow(task.formatContext, index, position, task.lastSubtitleSeek, seen)
         replay.unshift(...missing.filter(packet => !seen.has(packet.pos + '/' + packet.pts)))
       }
       task.subtitleReplay.set(index, replay)

@@ -49,6 +49,7 @@ import {
   AVMediaType,
   AVCodecID,
   type AVPacket,
+  type AVPacketSerialize,
   type AVStream,
   avMalloc,
   getAVPacketData,
@@ -96,6 +97,7 @@ export default class IIsobmffFormat extends IFormat {
 
   private context: IsobmffContext
   private firstAfterSeek: boolean
+  private subtitleDelays = new Map<number, number>()
 
   public options: IIsobmffFormatOptions
 
@@ -557,6 +559,10 @@ export default class IIsobmffFormat extends IFormat {
   }
 
 
+  public setSubtitleDelays(delays: [number, number][]) {
+    this.subtitleDelays = new Map(delays)
+  }
+
   private sampleIndex(context: IsobmffStreamContext, pts: int64, subtitle: boolean) {
     const samples = context.samplesIndex
     const next = array.binarySearch(samples, sample => sample.pts > pts ? -1 : sample.pts === pts ? 0 : 1)
@@ -569,6 +575,43 @@ export default class IIsobmffFormat extends IFormat {
       }
     }
     return next
+  }
+
+  // A delay edit or a second track enabled after seeking may need a sample
+  // preceding the current demux history. Read only missing indexed documents
+  // on the paused reader, without moving any video or audio sample cursor.
+  public async readSubtitleWindow(formatContext: AVIFormatContext, index: number, fromMs: bigint, untilMs: bigint,
+    seen: Set<string>) {
+    const packets: AVPacketSerialize[] = []
+    const io = formatContext.ioReader
+    const stream = formatContext.streams[index]
+    const context = stream.privData as IsobmffStreamContext
+    if (this.context.fragment || !context.samplesIndex?.length || !(io.flags & IOFlags.SEEKABLE)
+      || (io.flags & (IOFlags.SLICE | IOFlags.ABORT))) return packets
+    const start = avRescaleQ(fromMs, AV_MILLI_TIME_BASE_Q, stream.timeBase)
+    const end = avRescaleQ(untilMs, AV_MILLI_TIME_BASE_Q, stream.timeBase)
+    const first = this.sampleIndex(context, start, true)
+    if (first < 0) return packets
+    const resume = io.getPos()
+    let remaining = 16 * 1024 * 1024
+    try {
+      for (let i = first; i < context.currentSample && i - first < 8192; i++) {
+        const sample = context.samplesIndex[i]
+        if (sample.pts >= end || sample.size > remaining) break
+        if (sample.size <= 0 || context.samplesEncryption[i] || seen.has(sample.pos + '/' + sample.pts)) continue
+        remaining -= sample.size
+        await io.seek(sample.pos)
+        const data = await io.readBuffer(sample.size)
+        packets.push({
+          pts: sample.pts, dts: sample.dts, duration: BigInt(sample.duration), pos: sample.pos, flags: sample.flags,
+          timeBase: { num: stream.timeBase.num, den: stream.timeBase.den }, data, streamIndex: index, sideData: []
+        })
+      }
+    }
+    finally {
+      if (io.getPos() !== resume) await io.seek(resume, false, false)
+    }
+    return packets
   }
 
   public async seek(
@@ -658,7 +701,15 @@ export default class IIsobmffFormat extends IFormat {
           const stContext = st.privData as IsobmffStreamContext
           let timestamp = avRescaleQ(streamContext.samplesIndex[streamContext.currentSample].pts, stream.timeBase, st.timeBase)
 
-          let index = this.sampleIndex(stContext, timestamp, st.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+          const subtitle = st.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE
+          const delay = this.subtitleDelays.get(st.index)
+          if (subtitle && delay > 0) {
+            // Use the requested picture clock for the delay. The video itself
+            // still starts decoding at the preceding random access point.
+            const target = avRescaleQ(pts, stream.timeBase, st.timeBase) - avRescaleQ(BigInt(delay), AV_MILLI_TIME_BASE_Q, st.timeBase)
+            if (target < timestamp) timestamp = target
+          }
+          let index = this.sampleIndex(stContext, timestamp, subtitle)
 
           if (index > -1 && st.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
             let i = index

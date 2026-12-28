@@ -648,6 +648,24 @@ for (const file of ['timed.mp4', 'periods.mpd']) {
         assert.ok(result.header >= 30 && result.timescale > 0)
       }
     }
+    if (!dash) {
+      // Re-read an earlier sample while paused, then seek through the same
+      // boundary with the delay already active on only the second track.
+      await page.evaluate(() => player.seek(10400n))
+      await page.waitForFunction(() => readSlot(1, 10400)?.text === 'fr 3')
+      await page.evaluate(async () => {
+        player.setSubtitleDelay(5000, 1)
+        await player.setSubtitleEnable(true, 1)
+      })
+      await page.waitForFunction(() => readSlot(1, 5400)?.text === 'fr 1' && readSlot(0, 10400)?.text === 'en 3')
+      await page.evaluate(() => player.seek(8000n))
+      await page.waitForFunction(() => readSlot(1, 3000)?.text === 'fr 1' && readSlot(0, 8000)?.text === 'en 2')
+      await page.evaluate(async () => {
+        player.setSubtitleDelay(0, 1)
+        await player.setSubtitleEnable(true, 1)
+      })
+      await page.waitForFunction(() => readSlot(1, 8000)?.text === 'fr 2')
+    }
     await page.evaluate(() => player.swapSubtitles())
     assert.equal(await page.evaluate(() => player.getDocumentSubtitleFormat()), dash ? 'ttml' : 'tx3g')
     await page.evaluate(() => player.destroy())
