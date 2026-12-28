@@ -37,7 +37,8 @@ import clearTSSliceQueue from './mpegts/function/clearTSSliceQueue'
 import type { PES } from './mpegts/struct'
 import { TSPacket, TSSliceQueue } from './mpegts/struct'
 import IFormat from './IFormat'
-import initStream, { getStreamTypeByPid } from './mpegts/function/initStream'
+import { teletextPages } from './mpegts/function/teletext'
+import initStream, { getDescriptorListByPid, getStreamTypeByPid } from './mpegts/function/initStream'
 import { AribCaptionAssembler, aribCaptionProfile } from './mpegts/function/arib'
 import { CaptionWindow } from './mpegts/function/captionWindow'
 import seekInBytes from '../function/seekInBytes'
@@ -51,6 +52,8 @@ import {
   AVMediaType,
   AVCodecID,
   AVStreamMetadataKey,
+  AVDisposition,
+  refAVPacket,
   type AVPacket,
   type AVStream,
   avMalloc,
@@ -98,6 +101,7 @@ export default class IMpegtsFormat extends IFormat {
   private context: MpegtsContext
 
   private captions = new Map<number, { assembler: AribCaptionAssembler, channels: Map<number, AVStream> }>()
+  private teletext = new Map<number, AVStream[]>()
   private captionPids = new Set<number>()
   private captionCounters = new Map<number, number>()
   private captionWindow?: CaptionWindow
@@ -123,6 +127,7 @@ export default class IMpegtsFormat extends IFormat {
   }
 
   public async destroy(formatContext: AVIFormatContext) {
+    this.teletext.clear()
     this.captions.clear()
     this.captionPids.clear()
     this.captionCounters.clear()
@@ -197,7 +202,7 @@ export default class IMpegtsFormat extends IFormat {
       this.context.program2Pmt.forEach(pmt => {
         pmt.pid2ESDescriptor.forEach((list, pid) => {
           if (aribCaptionProfile(pmt.pid2StreamType.get(pid), list) !== undefined
-            || list.some(descriptor => descriptor.tag === 0x59 || descriptor.tag === 0x56)) this.captionPids.add(pid)
+            || list.some(descriptor => descriptor.tag === 0x59 || descriptor.tag === 0x56 || descriptor.tag === 0x46)) this.captionPids.add(pid)
         })
       })
       const flags = formatContext.ioReader.flags
@@ -421,6 +426,28 @@ export default class IMpegtsFormat extends IFormat {
     return 0
   }
 
+  private openTeletext(formatContext: AVIFormatContext, stream: AVStream, pid: number) {
+    const pages = teletextPages(getDescriptorListByPid(pid, this.context) || [])
+    if (!pages.length) {
+      // An index, programme listing or supplementary service is not a subtitle.
+      stream.codecpar.codecType = AVMediaType.AVMEDIA_TYPE_DATA
+      stream.codecpar.codecId = AVCodecID.AV_CODEC_ID_NONE
+      return
+    }
+    const channels = pages.map((page, i) => {
+      const track = i ? initStream(formatContext, pid, formatContext.createStream(), this.context) : stream
+      track.metadata[AVStreamMetadataKey.LANGUAGE] = page.language
+      track.metadata.teletextPage = page.page
+      if (page.hearingImpaired) track.disposition |= AVDisposition.HEARING_IMPAIRED
+      // Preserve the DVB selector and BCD page bytes in codec private data.
+      track.codecpar.extradata = avMalloc(2)
+      memcpyFromUint8Array(track.codecpar.extradata, 2, new Uint8Array([page.selector, page.bcd]))
+      track.codecpar.extradataSize = 2
+      return track
+    })
+    this.teletext.set(pid, channels)
+  }
+
   private handleCaptions(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>, pes: PES, stream: AVStream) {
     const pid = (stream.privData as MpegtsStreamContext).pid
     if (!this.captions.has(pid)) {
@@ -480,6 +507,25 @@ export default class IMpegtsFormat extends IFormat {
 
     if (ret || !pes.payload) {
       return IOError.AGAIN
+    }
+
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_TELETEXT) {
+      if (pes.pts === NOPTS_VALUE_BIGINT) pes.pts = this.captionClock
+      if (pes.dts === NOPTS_VALUE_BIGINT) pes.dts = pes.pts
+      const result = this.handlePES(formatContext, avpacket, pes, stream)
+      if (result < 0) return result
+      // A packet can carry several magazines and references to other pages.
+      // Give each decoder the full service, sharing one immutable PES buffer.
+      const channels = this.teletext.get(streamContext.pid)
+      for (let i = 1; i < channels.length; i++) {
+        const channel = channels[i]
+        if (channel.startTime === NOPTS_VALUE_BIGINT) channel.startTime = stream.startTime
+        const packet = createAVPacket()
+        refAVPacket(packet, avpacket)
+        packet.streamIndex = channel.index
+        formatContext.interval.packetBuffer.push(packet)
+      }
+      return 0
     }
 
     if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION) {
@@ -664,6 +710,9 @@ export default class IMpegtsFormat extends IFormat {
           if (!stream) {
             stream = formatContext.createStream()
             initStream(formatContext, tsPacket.pid, stream, this.context)
+            if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_DVB_TELETEXT) {
+              this.openTeletext(formatContext, stream, tsPacket.pid)
+            }
           }
 
           let pesPacketLength = (tsPacket.payload[4] << 8) | tsPacket.payload[5]

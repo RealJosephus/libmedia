@@ -69,7 +69,7 @@ function getProgramByPid(pid: PID, mpegtsContext: MpegtsContext) {
   }
 }
 
-function getDescriptorListByPid(pid: PID, mpegtsContext: MpegtsContext) {
+export function getDescriptorListByPid(pid: PID, mpegtsContext: MpegtsContext) {
   for (let pmt of mpegtsContext.program2Pmt.values()) {
     if (pmt.pid2ESDescriptor.has(pid)) {
       return pmt.pid2ESDescriptor.get(pid)

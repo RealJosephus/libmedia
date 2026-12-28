@@ -9,7 +9,7 @@ import { after, before, test } from 'node:test'
 import { setTimeout as timeout } from 'node:timers/promises'
 import { chromium } from '../../.browser/node_modules/playwright/index.mjs'
 import withXsub from './avi-xsub.mjs'
-import { multiplex, statement } from '../arib-fixtures.mjs'
+import { multiplex, statement, teletextData } from '../arib-fixtures.mjs'
 
 let root, server, origin, browser
 const reads = []
@@ -54,6 +54,7 @@ async function prepare() {
     '-disposition:s:0', 'default', '-cluster_time_limit', '1000', 'movie.mkv'])
   ffmpeg(['-i', 'movie.mkv', '-map', '0:v', '-c', 'copy', '-muxdelay', '0', '-f', 'mpegts', 'video.ts'])
   await write('arib.ts', multiplex(await readFile(join(root, 'video.ts'))))
+  await write('teletext.ts', multiplex(await readFile(join(root, 'video.ts')), true))
   ffmpeg(['-i', 'movie.mkv', '-itsoffset', '12', '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=5',
     '-map', '0:v', '-map', '1:a', '-map', '0:s:0', '-map', '0:s:1', '-c', 'copy', '-c:a', 'aac', 'late.mkv'])
   execFileSync('mkvmerge', ['-o', 'compressed.mkv', '--compression', '1:zlib', '--compression', '2:zlib',
@@ -327,6 +328,56 @@ for (const [file, blocked] of [['abort.m3u8', 'stalled.m3u8'], ['abort.mpd', 'st
       await page.evaluate(() => player.destroy())
     })
 }
+
+test('DVB Teletext pages share the service bytes across swaps and keyframe seeks', { timeout: 60000 }, async t => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  page.on('pageerror', error => t.diagnostic(error.stack))
+  await page.goto(origin)
+  const tracks = await page.evaluate(async () => {
+    const player = window.player = new AVPlayer({
+      container: document.querySelector('#surface'), wasmBaseUrl: location.origin + '/dist',
+      delegateTeletextSubtitles: true, checkUseMSE: () => false, enableHardware: false, enableWebCodecs: false, enableWebGPU: false
+    })
+    await player.load(location.origin + '/teletext.ts')
+    const tracks = player.getSubtitleStreams()
+    if (tracks.length === 2) await player.play({
+      video: true, audio: false, subtitleStreamId: tracks[0].id, secondarySubtitleStreamId: tracks[1].id
+    })
+    return tracks
+  })
+  assert.deepEqual(tracks.map(track => [track.language, track.teletextPage, track.hearingImpaired]),
+    [['eng', 888, false], ['fra', 234, true]])
+  assert.ok(tracks.every(track => track.bitmapSubtitle && track.subtitleSupported))
+  await page.waitForFunction(() => Number(player.currentTime) > 400)
+  await page.evaluate(() => player.pause())
+  async function expectPage(slot, second, pts) {
+    const actual = await page.evaluate(async ({ slot, pts }) => {
+      let header, generation = -1
+      for (let i = 0; i < 250; i++) {
+        const update = player.readBitmapSubtitles(generation, slot)
+        if (update) {
+          if (update.invalid || update.format !== 'teletext') throw Error('Invalid Teletext update')
+          generation = update.generation
+          if (update.header) header = [...update.header]
+          const cue = update.packets.find(item => item.time === pts)
+          if (cue) return [header, update.language, [...cue.data]]
+          if (update.ended) break
+        }
+        await new Promise(resolve => setTimeout(resolve, 16))
+      }
+      throw Error('Missing Teletext data at ' + pts)
+    }, { slot, pts })
+    assert.deepEqual(actual, [second ? [42, 0x34] : [16, 0x88], second ? 'fra' : 'eng', [...teletextData]])
+  }
+  await expectPage(0, false, 100)
+  await expectPage(1, true, 100)
+  await page.evaluate(() => player.swapSubtitles())
+  await page.evaluate(() => player.seek(7450n))
+  await expectPage(0, true, 6100)
+  await expectPage(1, false, 6100)
+  await page.evaluate(() => player.destroy())
+})
 
 test('one TS PID exposes independently timed, selectable ARIB languages', { timeout: 60000 }, async t => {
   const page = await browser.newPage()

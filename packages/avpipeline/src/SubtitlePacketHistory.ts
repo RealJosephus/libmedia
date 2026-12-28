@@ -38,11 +38,11 @@ export default class SubtitlePacketHistory<T extends Packet> {
     while (this.bytes > this.limit || this.packets.length > 8192) this.bytes -= this.packets.shift()!.bytes
   }
 
-  replay(index: number, position: bigint, format: 'text' | 'pgs' | 'dvb' | 'vobsub' | 'arib') {
+  replay(index: number, position: bigint, format: 'text' | 'pgs' | 'dvb' | 'vobsub' | 'arib' | 'teletext') {
     const entries = this.packets.filter(item => item.packet.streamIndex === index)
     // Periodic management is not a screen reset. Earlier display updates
     // and downloaded character definitions can still be active.
-    if (format === 'arib') return entries.map(item => item.packet)
+    if (format === 'arib' || format === 'teletext') return entries.map(item => item.packet)
     if (format === 'text') {
       return entries.filter(item => item.start + item.duration > position).map(item => item.packet)
     }

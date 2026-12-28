@@ -284,6 +284,8 @@ export interface AVPlayerOptions {
   delegateDvbSubtitles?: boolean
   /** Receives B24 data groups, with a language tag and profile prepended to the initial management header. */
   delegateAribSubtitles?: boolean
+  /** The host accepts a selected DVB Teletext page and its complete magazine data. */
+  delegateTeletextSubtitles?: boolean
   /** The host accepts AVI DXSA/DXSB subtitles via readBitmapSubtitles. */
   delegateXsubSubtitles?: boolean
   /**
@@ -835,11 +837,13 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
   private isBitmapSubtitle(codec: AVCodecID) {
     return codec === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE || codec === AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
       || codec === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE || codec === AVCodecID.AV_CODEC_ID_XSUB
+      || codec === AVCodecID.AV_CODEC_ID_DVB_TELETEXT
       || codec === AVCodecID.AV_CODEC_ID_ARIB_CAPTION
   }
 
   private isCodecIdSupported(codecId: AVCodecID, codecType: AVMediaType, isMSE: boolean = false) {
     if (codecId === AVCodecID.AV_CODEC_ID_DVB_SUBTITLE) return !!this.options.delegateDvbSubtitles
+    if (codecId === AVCodecID.AV_CODEC_ID_DVB_TELETEXT) return !!this.options.delegateTeletextSubtitles
     if (codecId === AVCodecID.AV_CODEC_ID_ARIB_CAPTION) return !!this.options.delegateAribSubtitles
     if (codecId === AVCodecID.AV_CODEC_ID_XSUB) return !!this.options.delegateXsubSubtitles
     if (codecId === AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE) return this.options.delegateBitmapSubtitles !== false
@@ -3485,6 +3489,8 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
       const codec = stream ? stream.codecpar.codecId : AVCodecID.AV_CODEC_ID_NONE
       return {
         id, index, language, title,
+        teletextPage: stream?.metadata.teletextPage as number | undefined,
+        hearingImpaired: !!(stream?.disposition & AVDisposition.HEARING_IMPAIRED),
         styledSubtitle: codec === AVCodecID.AV_CODEC_ID_ASS || codec === AVCodecID.AV_CODEC_ID_SSA,
         bitmapSubtitle: this.isBitmapSubtitle(codec),
         subtitleSupported: !stream || this.isCodecIdSupported(codec, AVMediaType.AVMEDIA_TYPE_SUBTITLE)
@@ -3499,7 +3505,9 @@ export default class AVPlayer extends Emitter implements ControllerObserver {
 
   /** Drain transferable bitmap packets. A seek or track change starts a new generation. */
   public readBitmapSubtitles(generation: number, slot: SubtitleSlot = 0) {
-    return this.subtitleSlots[slot].render?.readBitmapSubtitles(generation) ?? null
+    const state = this.subtitleSlots[slot]
+    const update = state.render?.readBitmapSubtitles(generation) ?? null
+    return update?.format === 'teletext' ? { ...update, language: state.source?.language } : update
   }
 
   /** Events use unshifted milliseconds. Apply the track delay only when choosing the visible window. */
