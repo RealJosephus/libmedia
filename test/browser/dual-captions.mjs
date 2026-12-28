@@ -372,6 +372,10 @@ test('one TS PID exposes independently timed, selectable ARIB languages', { time
   await expectGroup(0, 0, 100)
   await expectGroup(1, 3, 200)
   await page.evaluate(() => player.swapSubtitles())
+  // Both statements start before the video keyframe at seven seconds.
+  await page.evaluate(() => player.seek(7450n))
+  await expectGroup(0, 3, 6200)
+  await expectGroup(1, 0, 6100)
   await page.evaluate(() => player.seek(0n))
   await expectGroup(0, 3, 200)
   await expectGroup(1, 0, 100)

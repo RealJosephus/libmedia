@@ -34,11 +34,12 @@ import parsePES from './mpegts/function/parsePES'
 import { probeMLP, probeVC1 } from './mpegts/function/probePES'
 import parsePESSlice from './mpegts/function/parsePESSlice'
 import clearTSSliceQueue from './mpegts/function/clearTSSliceQueue'
-import type { PES, TSPacket } from './mpegts/struct'
-import { TSSliceQueue } from './mpegts/struct'
+import type { PES } from './mpegts/struct'
+import { TSPacket, TSSliceQueue } from './mpegts/struct'
 import IFormat from './IFormat'
 import initStream, { getStreamTypeByPid } from './mpegts/function/initStream'
-import { AribCaptionAssembler } from './mpegts/function/arib'
+import { AribCaptionAssembler, aribCaptionProfile } from './mpegts/function/arib'
+import { CaptionWindow } from './mpegts/function/captionWindow'
 import seekInBytes from '../function/seekInBytes'
 
 import { memcpyFromUint8Array, mapSafeUint8Array, memcpy } from '@libmedia/cheap'
@@ -46,6 +47,7 @@ import { memcpyFromUint8Array, mapSafeUint8Array, memcpy } from '@libmedia/cheap
 import {
   AVFormat,
   AVSeekFlags,
+  IOFlags,
   AVMediaType,
   AVCodecID,
   AVStreamMetadataKey,
@@ -96,6 +98,10 @@ export default class IMpegtsFormat extends IFormat {
   private context: MpegtsContext
 
   private captions = new Map<number, { assembler: AribCaptionAssembler, channels: Map<number, AVStream> }>()
+  private captionPids = new Set<number>()
+  private captionCounters = new Map<number, number>()
+  private captionWindow?: CaptionWindow
+  private captionClock = 0n
 
   private firstTSPacketPos: int64
 
@@ -118,6 +124,9 @@ export default class IMpegtsFormat extends IFormat {
 
   public async destroy(formatContext: AVIFormatContext) {
     this.captions.clear()
+    this.captionPids.clear()
+    this.captionCounters.clear()
+    this.captionWindow = undefined
     if (this.cacheAVPacket) {
       destroyAVPacket(this.cacheAVPacket)
       this.cacheAVPacket = nullptr
@@ -185,6 +194,16 @@ export default class IMpegtsFormat extends IFormat {
         return errorType.DATA_INVALID
       }
       this.firstTSPacketPos = formatContext.ioReader.getPos()
+      this.context.program2Pmt.forEach(pmt => {
+        pmt.pid2ESDescriptor.forEach((list, pid) => {
+          if (aribCaptionProfile(pmt.pid2StreamType.get(pid), list) !== undefined
+            || list.some(descriptor => descriptor.tag === 0x59 || descriptor.tag === 0x56)) this.captionPids.add(pid)
+        })
+      })
+      const flags = formatContext.ioReader.flags
+      if (this.captionPids.size && (flags & IOFlags.SEEKABLE) && !(flags & IOFlags.SLICE)) {
+        this.captionWindow = new CaptionWindow(this.context.tsPacketSize, this.captionPids)
+      }
 
       this.context.pat.program2PmtPid.forEach((pid, programNumber) => {
         const program = formatContext.getProgramById(programNumber)
@@ -229,6 +248,7 @@ export default class IMpegtsFormat extends IFormat {
   }
 
   private handlePES(formatContext: AVIFormatContext, avpacket: pointer<AVPacket>, pes: PES, stream: AVStream) {
+    if (this.captionPids.size && pes.pts !== NOPTS_VALUE_BIGINT) this.captionClock = pes.pts
 
     if (pes.randomAccessIndicator || stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_AUDIO) {
       avpacket.flags |= AVPacketFlags.AV_PKT_FLAG_KEY
@@ -432,8 +452,10 @@ export default class IMpegtsFormat extends IFormat {
         }
       }
       pes.payload = group.data
-      pes.pts = group.pts
-      pes.dts = group.dts
+      // Asynchronous management broadcasts may omit the PES presentation
+      // clock. Never expose the no-timestamp sentinel to the overlay.
+      pes.pts = group.pts === NOPTS_VALUE_BIGINT ? this.captionClock : group.pts
+      pes.dts = group.dts === NOPTS_VALUE_BIGINT ? pes.pts : group.dts
       pes.pos = group.pos
       for (const [tag, channel] of channels) {
         if (group.tag >= 0 && group.tag !== tag) continue
@@ -604,6 +626,18 @@ export default class IMpegtsFormat extends IFormat {
             await this.syncTSPacket(formatContext, false)
           }
           const tsPacket = this.cacheTSPacket.shift() || await impegts.parseTSPacket(formatContext.ioReader, this.context)
+          const discontinuity = !!tsPacket.adaptationFieldInfo?.discontinuityIndicator
+          this.captionWindow?.observe(tsPacket, discontinuity)
+          if (this.captionPids.has(tsPacket.pid)) {
+            const previous = this.captionCounters.get(tsPacket.pid)
+            if (!discontinuity && tsPacket.payload && previous === tsPacket.continuityCounter) continue
+            if (discontinuity || tsPacket.payload && previous !== undefined && ((previous + 1) & 15) !== tsPacket.continuityCounter) {
+              this.context.tsSliceQueueMap.delete(tsPacket.pid)
+              this.captions.get(tsPacket.pid)?.assembler.clear()
+              this.captionCounters.delete(tsPacket.pid)
+            }
+            if (tsPacket.payload) this.captionCounters.set(tsPacket.pid, tsPacket.continuityCounter)
+          }
           if (!tsPacket.payload) {
             continue
           }
@@ -833,7 +867,12 @@ export default class IMpegtsFormat extends IFormat {
       }
     })
 
-    const end = () => {
+    this.cacheTSPacket.length = 0
+    this.captionCounters.clear()
+    this.captions.forEach(caption => caption.assembler.clear())
+    const end = async () => {
+      this.captionClock = 0n
+      this.captionCounters.clear()
       this.captions.forEach(caption => caption.assembler.clear())
       this.context.tsSliceQueueMap.forEach((queue) => {
         clearTSSliceQueue(queue)
@@ -847,6 +886,17 @@ export default class IMpegtsFormat extends IFormat {
           streamContext.filter.reset()
         }
       })
+      if (this.captionWindow && !(flags & (AVSeekFlags.TIMESTAMP | AVSeekFlags.ANY))) {
+        const reader = formatContext.ioReader
+        const packets = await this.captionWindow.before(reader, this.firstTSPacketPos, reader.getPos())
+        // Feed only preceding subtitle payloads through normal PES decoding.
+        // The first video/audio packet still starts at the selected keyframe.
+        for (const packet of packets) {
+          const transport = Object.assign(new TSPacket(), packet)
+          transport.adaptationFieldInfo.discontinuityIndicator = packet.discontinuity ? 1 : 0
+          this.cacheTSPacket.push(transport)
+        }
+      }
     }
 
     this.context.pmt.pid2StreamType.forEach((streamType, pid) => {
@@ -858,7 +908,7 @@ export default class IMpegtsFormat extends IFormat {
       const seekTime = avRescaleQ(timestamp, stream.timeBase, AV_MILLI_TIME_BASE_Q)
       await formatContext.ioReader.seek(seekTime, true)
       this.context.ioEnd = false
-      end()
+      await end()
       return 0n
     }
 
@@ -883,7 +933,7 @@ export default class IMpegtsFormat extends IFormat {
       }
 
       this.context.ioEnd = false
-      end()
+      await end()
       return now
     }
     else {
@@ -899,7 +949,7 @@ export default class IMpegtsFormat extends IFormat {
           logger.debug(`seek in sampleIndexes, found index: ${index}, pts: ${stream.sampleIndexes[index - 1].pts}, pos: ${stream.sampleIndexes[index - 1].pos}`)
           await formatContext.ioReader.seek(stream.sampleIndexes[index - 1].pos)
           this.context.ioEnd = false
-          end()
+          await end()
           return now
         }
       }
@@ -916,7 +966,7 @@ export default class IMpegtsFormat extends IFormat {
       )
       if (ret >= 0) {
         this.context.ioEnd = false
-        end()
+        await end()
       }
       return ret
     }
