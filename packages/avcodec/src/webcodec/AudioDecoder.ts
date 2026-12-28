@@ -28,6 +28,7 @@ import {
   type AVPacket,
   errorType,
   AVPacketSideDataType,
+  intread,
   getAudioCodec,
   getAVPacketSideData,
   avpacket2EncodedAudioChunk
@@ -36,6 +37,7 @@ import {
 import { mapUint8Array } from '@libmedia/cheap'
 
 import { logger, array } from '@libmedia/common'
+import AudioPadding from './AudioPadding'
 
 export type WebAudioDecoderOptions = {
   onReceiveAudioData: (frame: AudioData) => void
@@ -53,6 +55,7 @@ export default class WebAudioDecoder {
   private extradata: Uint8Array | undefined
 
   private currentError: Error | null = null
+  private padding = new AudioPadding()
 
   constructor(options: WebAudioDecoderOptions) {
     this.options = options
@@ -60,7 +63,7 @@ export default class WebAudioDecoder {
 
   private output(frame: AudioData) {
     if (this.options.onReceiveAudioData) {
-      this.options.onReceiveAudioData(frame)
+      this.padding.apply(frame, audio => this.options.onReceiveAudioData(audio))
     }
     else {
       frame.close()
@@ -73,6 +76,7 @@ export default class WebAudioDecoder {
   }
 
   public async open(parameters: pointer<AVCodecParameters>): Promise<int32> {
+    this.padding.clear()
     this.currentError = null
     this.parameters = parameters
     this.extradata = undefined
@@ -131,6 +135,7 @@ export default class WebAudioDecoder {
     this.currentError = null
 
     this.extradata = buffer.slice()
+    this.padding.clear()
 
     this.decoder!.reset()
     this.decoder!.configure({
@@ -167,6 +172,11 @@ export default class WebAudioDecoder {
 
     try {
       this.decoder!.decode(audioChunk)
+      const skip = getAVPacketSideData(avpacket, AVPacketSideDataType.AV_PKT_DATA_SKIP_SAMPLES)
+      if (skip && skip.size >= 8) {
+        this.padding.add(audioChunk.timestamp, audioChunk.duration, this.parameters.sampleRate,
+          intread.rl32(skip.data) >>> 0, intread.rl32(skip.data + 4) >>> 0)
+      }
     }
     catch (error) {
       logger.error(`decode error, ${error}`)
@@ -183,6 +193,7 @@ export default class WebAudioDecoder {
     }
     try {
       await this.decoder!.flush()
+      this.padding.clear()
       return 0
     }
     catch (error) {
@@ -192,6 +203,7 @@ export default class WebAudioDecoder {
   }
 
   public close() {
+    this.padding.clear()
     if (this.decoder!.state !== 'closed') {
       this.decoder!.close()
     }

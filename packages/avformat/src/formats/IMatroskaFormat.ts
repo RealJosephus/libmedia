@@ -108,6 +108,7 @@ import {
   BufferReader
 } from '@libmedia/common/io'
 import { parseDVDecoderConfigurationRecord } from './isom/dovi'
+import { opusBlockStart, opusDiscard } from './matroska/opusTiming'
 
 export interface IMatroskaFormatOptions {
   deferFontAttachments?: boolean
@@ -123,6 +124,7 @@ export default class IMatroskaFormat extends IFormat {
   private seekSubtitles: IndexedSubtitle[] = []
   private preparedSubtitles = new Map<IndexedSubtitle, Cluster>()
   private subtitleDelays = new Map<number, bigint>()
+  private nextOpusSample = new Map<number, bigint>()
 
   public setSubtitleDelays(delays: [number, number][]) {
     this.subtitleDelays.clear()
@@ -457,6 +459,14 @@ export default class IMatroskaFormat extends IFormat {
           }
           if (this.context.info.duration) {
             stream.duration = static_cast<int64>(this.context.info.duration)
+          }
+          if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_OPUS) {
+            // OpusHead's sample rate describes the original input. Timing,
+            // pre-skip and packet lengths always use the decoded 48 kHz clock.
+            stream.timeBase.den = stream.codecpar.sampleRate = 48000
+            if (this.context.info.duration) {
+              stream.duration = BigInt(Math.round(Number(this.context.info.duration) * this.context.info.timestampScale * 48000 / 1e9))
+            }
           }
         }
 
@@ -981,7 +991,6 @@ export default class IMatroskaFormat extends IFormat {
     duration /= 1000n
     duration = avRescaleQ(duration, AV_TIME_BASE_Q, stream.timeBase)
 
-    let blockPts = pts
     const frames: { pos: bigint, data: Uint8Array }[] = []
     if (track.needDecompression) {
       // Validate and expand the whole lace before publishing any packets.
@@ -1004,6 +1013,25 @@ export default class IMatroskaFormat extends IFormat {
       }
     }
 
+    let opusLengths: number[]
+    let discard: ReturnType<typeof opusDiscard>
+    if (stream.codecpar.codecId === AVCodecID.AV_CODEC_ID_OPUS) {
+      let offset = Number(this.blockReader.getPos() - now)
+      opusLengths = frameSize.map((size, index) => {
+        const payload = frames[index]?.data ?? buffer.subarray(offset, offset + size)
+        offset += size
+        return opus.getBufferSamples(payload)
+      })
+      if (opusLengths.some(length => !length || length > 5760)) {
+        this.clearBlock(cluster)
+        return errorType.DATA_INVALID
+      }
+      pts = opusBlockStart(blockTime, BigInt(this.context.info.timestampScale), track.codecDelay ?? 0n,
+        this.nextOpusSample.get(stream.index))
+      discard = opusDiscard(opusLengths, cluster.blockGroup?.discardPadding ?? 0n)
+    }
+
+    const blockPts = pts
     for (let i = 0; i < frameCount; i++) {
       const avpacket = i !== 0 ? createAVPacket() : packet
 
@@ -1017,6 +1045,17 @@ export default class IMatroskaFormat extends IFormat {
       avpacket.duration = duration
         ? blockPts + static_cast<int64>(Math.round(static_cast<double>(duration) / frameCount * (i + 1)) as double) - pts
         : NOPTS_VALUE_BIGINT
+      if (opusLengths) {
+        avpacket.duration = BigInt(opusLengths[i])
+        const { start, end } = discard[i]
+        if (start || end) {
+          const skip = avMalloc(10)
+          intwrite.wl32(skip, start)
+          intwrite.wl32(skip + 4, end)
+          intwrite.wl16(skip + 8, 0)
+          addAVPacketSideData(avpacket, AVPacketSideDataType.AV_PKT_DATA_SKIP_SAMPLES, skip, 10)
+        }
+      }
       const data: pointer<uint8> = avMalloc(size)
       const payload = frames[i]?.data ?? this.blockReader.readBuffer(frameSize[i])
       memcpyFromUint8Array(data, payload.length, payload)
@@ -1092,6 +1131,7 @@ export default class IMatroskaFormat extends IFormat {
       }
       pts += avpacket.duration === NOPTS_VALUE_BIGINT ? 0n : avpacket.duration
     }
+    if (opusLengths) this.nextOpusSample.set(stream.index, pts)
 
     this.clearBlock(cluster)
 
@@ -1449,6 +1489,7 @@ export default class IMatroskaFormat extends IFormat {
   }
 
   public async seek(formatContext: AVIFormatContext, stream: AVStream, timestamp: int64, flags: int32): Promise<int64> {
+    this.nextOpusSample.clear()
 
     const now = formatContext.ioReader.getPos()
     this.subtitleResume = -1n

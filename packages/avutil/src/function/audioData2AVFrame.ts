@@ -26,7 +26,7 @@ import { createAVFrame, getAudioBuffer, unrefAVFrame } from '../util/avframe'
 import { AVSampleFormat } from '../audiosamplefmt'
 import type AVFrame from '../struct/avframe'
 import { sampleFormatIsPlanar } from '../util/sample'
-import { AV_TIME_BASE, NOPTS_VALUE_BIGINT } from '../constant'
+import { AV_TIME_BASE } from '../constant'
 
 import { mapUint8Array } from '@libmedia/cheap'
 
@@ -64,7 +64,9 @@ export function audioData2AVFrame<T extends pointer<AVFrame> = pointer<AVFrame>>
   avframe.nbSamples = audioData.numberOfFrames
   avframe.chLayout.nbChannels = audioData.numberOfChannels
   avframe.format = mapFormat(audioData.format)
-  avframe.pts = audioData.timestamp < 0 ? NOPTS_VALUE_BIGINT : static_cast<int64>(audioData.timestamp)
+  // Negative timestamps are valid during decoder priming. -1 already
+  // represents the missing timestamp in avpacket2EncodedAudioChunk.
+  avframe.pts = static_cast<int64>(audioData.timestamp)
   avframe.duration = static_cast<int64>(audioData.duration)
   avframe.timeBase.den = AV_TIME_BASE
   avframe.timeBase.num = 1
