@@ -615,7 +615,7 @@ for (const file of ['timed.mp4', 'periods.mpd']) {
     await page.waitForFunction(() => Number(player.currentTime) > 100)
     await page.evaluate(() => player.pause())
     if (dash) await page.evaluate(() => player.delegateText(true))
-    for (const position of [1200, 10400, 3800]) {
+    for (const position of dash ? [1200, 10400, 3800] : [1200, 10400, 3800, 3000, 16300, 800]) {
       await page.evaluate(async ms => {
         if (await player.seek(BigInt(ms)) < 0n) throw Error('seek failed')
       }, position)
@@ -629,7 +629,7 @@ for (const file of ['timed.mp4', 'periods.mpd']) {
         }, { position, dash, n }, { timeout: 6000 })
       }
       catch (error) {
-        t.diagnostic(JSON.stringify(await page.evaluate(() => window.documents)))
+        t.diagnostic(JSON.stringify({ position, documents: await page.evaluate(() => window.documents) }))
         throw error
       }
       const result = await page.evaluate(position => ({

@@ -557,6 +557,20 @@ export default class IIsobmffFormat extends IFormat {
   }
 
 
+  private sampleIndex(context: IsobmffStreamContext, pts: int64, subtitle: boolean) {
+    const samples = context.samplesIndex
+    const next = array.binarySearch(samples, sample => sample.pts > pts ? -1 : sample.pts === pts ? 0 : 1)
+    if (subtitle && (next < 0 || samples[next].pts !== pts)) {
+      // Unlike an audio/video preroll, an active timed-text sample may be many
+      // GOPs behind the seek point. Its presentation interval is half open.
+      const previous = (next < 0 ? samples.length : next) - 1
+      if (previous >= 0 && samples[previous].pts + BigInt(samples[previous].duration) > pts) {
+        return previous
+      }
+    }
+    return next
+  }
+
   public async seek(
     formatContext: AVIFormatContext,
     stream: AVStream,
@@ -621,15 +635,7 @@ export default class IIsobmffFormat extends IFormat {
       return static_cast<int64>(errorType.FORMAT_NOT_SUPPORT)
     }
 
-    let index = array.binarySearch(streamContext.samplesIndex, (item) => {
-      if (item.pts > pts) {
-        return -1
-      }
-      else if (item.pts === pts) {
-        return 0
-      }
-      return 1
-    })
+    let index = this.sampleIndex(streamContext, pts, stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)
 
     if (index > -1 && stream.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
       let i = index
@@ -652,15 +658,7 @@ export default class IIsobmffFormat extends IFormat {
           const stContext = st.privData as IsobmffStreamContext
           let timestamp = avRescaleQ(streamContext.samplesIndex[streamContext.currentSample].pts, stream.timeBase, st.timeBase)
 
-          let index = array.binarySearch(stContext.samplesIndex, (sample) => {
-            if (sample.pts > timestamp) {
-              return -1
-            }
-            else if (sample.pts === timestamp) {
-              return 0
-            }
-            return 1
-          })
+          let index = this.sampleIndex(stContext, timestamp, st.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_SUBTITLE)
 
           if (index > -1 && st.codecpar.codecType === AVMediaType.AVMEDIA_TYPE_VIDEO) {
             let i = index
