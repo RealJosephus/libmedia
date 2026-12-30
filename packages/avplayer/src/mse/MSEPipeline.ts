@@ -24,6 +24,7 @@
  */
 
 import endWhenDrained from './endWhenDrained'
+import { seekPacketTime, seekRefillDuration } from './seekRefill'
 import MsePacketPort from './MsePacketPort'
 import VideoAppendWindow from './VideoAppendWindow'
 import {
@@ -1589,6 +1590,8 @@ export default class MSEPipeline extends Pipeline {
       }
 
       const realTimestamp = bigint.max(audioRealTimestamp, videoRealTimestamp)
+      const refillDuration = seekRefillDuration(task.cacheDuration, task.pausing, task.minBuffer)
+      const refillEnd = realTimestamp + refillDuration
 
       // Tracks need different packet counts to cover the same interval. Keep the first
       // packet beyond the target and continue filling the other track, even while paused.
@@ -1609,8 +1612,8 @@ export default class MSEPipeline extends Pipeline {
             audioRealTimestamp = avRescaleQ2(task.audio.backPacket.pts, addressof(task.audio.backPacket.timeBase), AV_MILLI_TIME_BASE_Q)
           }
 
-          if (avRescaleQ2((task.audio.backPacket.pts), addressof(task.audio.backPacket.timeBase), AV_MILLI_TIME_BASE_Q)
-            < realTimestamp + task.cacheDuration
+          if (avRescaleQ2(task.audio.backPacket.pts, addressof(task.audio.backPacket.timeBase), AV_MILLI_TIME_BASE_Q)
+            < refillEnd
           ) {
             task.audio.backPacket.streamIndex = task.audio.oformatContext.streams[0].index
 
@@ -1635,9 +1638,8 @@ export default class MSEPipeline extends Pipeline {
             }
             continue
           }
-          if (avRescaleQ2(task.video.backPacket.pts, addressof(task.video.backPacket.timeBase), AV_MILLI_TIME_BASE_Q)
-            < realTimestamp + task.cacheDuration
-          ) {
+          const time = seekPacketTime(task.video.backPacket.pts, task.video.backPacket.dts, NOPTS_VALUE_BIGINT)
+          if (avRescaleQ2(time, addressof(task.video.backPacket.timeBase), AV_MILLI_TIME_BASE_Q) < refillEnd) {
             task.video.backPacket.streamIndex = task.video.oformatContext.streams[0].index
             this.writeAVPacket(task.video.backPacket, task.video)
             if (!task.video.enableRawMpeg) {
@@ -1695,7 +1697,7 @@ export default class MSEPipeline extends Pipeline {
             task.audio.packetEnded = false
             task.audio.frontBuffered = true
           }
-          task.audio.startTimestamp = static_cast<int64>(getTimestamp()) - (audioRealTimestamp + task.cacheDuration + avRescaleQ(
+          task.audio.startTimestamp = static_cast<int64>(getTimestamp()) - (audioRealTimestamp + refillDuration + avRescaleQ(
             task.audio.startPTS,
             task.audio.oformatContext.streams[0].timeBase,
             AV_MILLI_TIME_BASE_Q
@@ -1732,7 +1734,7 @@ export default class MSEPipeline extends Pipeline {
             task.video.packetEnded = false
             task.video.frontBuffered = true
           }
-          task.video.startTimestamp = static_cast<int64>(getTimestamp()) - (videoRealTimestamp + task.cacheDuration + avRescaleQ(
+          task.video.startTimestamp = static_cast<int64>(getTimestamp()) - (videoRealTimestamp + refillDuration + avRescaleQ(
             task.video.startPTS,
             task.video.oformatContext.streams[0].timeBase,
             AV_MILLI_TIME_BASE_Q
